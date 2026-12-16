@@ -1,7 +1,7 @@
 """<One line: what the part is and what it is for.>
 
 Run with golem's python (~/.golem/venv/bin/python). Writes STEP, STL, the viewer GLB and the part
-manifest to --out, else ./exports.
+manifest to --out, else build/ beside the script.
 """
 
 from build123d import Align, Box
@@ -14,9 +14,13 @@ NAME = "part"
 
 
 def build():
+    """The part and its named regions, which the viewer lists and a pinned note reports."""
     # Sit the part on Z = 0 so the slicer needs no reorienting.
-    return Box(P["length"], P["width"], P["height"], align=(Align.CENTER, Align.CENTER, Align.MIN))
+    low = (Align.CENTER, Align.CENTER, Align.MIN)
+    body = Box(P["length"], P["width"], P["height"], align=low)
+    return body, {"body": (body, ["length", "width", "height"])}
 
 
 if __name__ == "__main__":
-    emit(build(), NAME, P)
+    part, features = build()
+    emit(part, NAME, P, features=features)

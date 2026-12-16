@@ -1,4 +1,6 @@
 // Serves models from GOLEM_MODELS and keeps review comments beside each GLB.
+//   GET  /api/info?f=<rel>            <name>.scene.json: the script, its params and the CAD face table
+//   POST /api/rebuild?f=<rel>         {param: value}: rerun the model's script (golem.rebuild)
 //   GET  /api/list                    every .glb under the models folder
 //   GET  /api/stat?f=<rel>            mtimes of a model and its sidecars (lods, checks, swaps, overhangs), polled for live reload
 //   GET  /model/<rel>                 the file itself
@@ -35,7 +37,10 @@ function walk(dir, out = []) {
     if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
-    else if (e.name.endsWith(".glb")) out.push({ f: path.relative(ROOT, p), mtime: fs.statSync(p).mtimeMs });
+    else if (e.name.endsWith(".glb")) {
+      const notes = readJson(commentsPath(p), []).filter((c) => c.status !== "resolved").length;
+      out.push({ f: path.relative(ROOT, p), mtime: fs.statSync(p).mtimeMs, open: notes });
+    }
   }
   return out;
 }
@@ -54,7 +59,7 @@ const sidecar = (glb, suffix) => path.join(path.dirname(glb), path.basename(glb)
 
 // Run golem modules in order with golem's Python, beside the model; stops at the first failure.
 const golem = (glb, ...jobs) => jobs.reduce((prev, args) => prev.then((r) => (r.ok === false ? r : new Promise((done) =>
-  execFile(path.join(HOME, "venv", "bin", "python"), ["-m", ...args], { cwd: path.dirname(glb), timeout: 600000 },
+  execFile(path.join(HOME, "venv", "bin", "python"), ["-m", ...args], { cwd: path.dirname(glb), timeout: 600000, env: { ...process.env, PYTHONPATH: path.join(HOME, "lib") } },
     (err, stdout, stderr) => done({ ok: !err, log: String(err ? stderr || stdout : stdout).slice(-2000) }))))), Promise.resolve({}));
 
 // One job per key at a time; a second request waits for the first.
@@ -126,12 +131,16 @@ function api() {
           res.end(type === "application/json" ? JSON.stringify(obj) : obj);
         };
         try {
+          // another website open in the same browser must not be able to write or run anything
+          if (req.method === "POST" && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) {
+            return send(403, { error: "cross-origin" });
+          }
           if (url.pathname === "/api/list") return send(200, walk(ROOT).sort((a, b) => b.mtime - a.mtime));
           if (url.pathname === "/api/stat") {
             // the model's mtime and its sidecars', so the page refetches a file only when it changed
             const g = safe(url.searchParams.get("f")), t = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
             return send(200, {
-              mtime: t(g), comments: t(commentsPath(g)), lods: t(sidecar(g, ".lods.json")),
+              info: t(g.replace(/\.glb$/, ".scene.json")), mtime: t(g), comments: t(commentsPath(g)), lods: t(sidecar(g, ".lods.json")),
               checks: t(g.replace(/\.glb$/, ".checks.json")), swaps: t(g.replace(/\.glb$/, ".swaps.json")),
               overhangs: t(g.replace(/\.glb$/, ".overhangs.json")),
             });
@@ -148,6 +157,14 @@ function api() {
               return send(200, changeComments(safe(url.searchParams.get("f")), change));
             }
             return send(200, readJson(p, []));
+          }
+          if (url.pathname === "/api/info") {
+            return send(200, readJson(safe(url.searchParams.get("f")).replace(/\.glb$/, ".scene.json"), null));
+          }
+          if (url.pathname === "/api/rebuild" && req.method === "POST") {
+            const g = safe(url.searchParams.get("f"));
+            const args = Object.entries(JSON.parse(await body(req))).flatMap(([k, v]) => ["--param", `${k}=${v}`]);
+            return send(200, await once(g, () => golem(g, ["golem", "rebuild", g, ...args])));
           }
           if (url.pathname === "/api/review") {
             const p = reviewPath(safe(url.searchParams.get("f")));

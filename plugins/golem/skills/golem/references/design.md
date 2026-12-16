@@ -1,6 +1,6 @@
 # One path from a request to a print
 
-Five skills, one environment, one manifest. Each skill owns one stage; this file says how they
+Four skills, one environment, one command, one viewer. Each skill owns one tool; this file says how they
 join up and why each choice was made.
 
 ```mermaid
@@ -16,7 +16,7 @@ flowchart LR
   TB -->|edit cad_ params| RG[regen_cad: rerun the generator]
   RG --> TB
   TB --> FB[from_blender: Studio 3MF + STLs + manifests]
-  FB --> S[bambu-cli slice: time, grams, swaps]
+  FB --> S[golem slice: time, grams, swaps]
   S -->|the person presses Print| P[Printer]
 ```
 
@@ -35,7 +35,7 @@ and deliverables and runs them with golem's Python; it does not grow a venv of i
 ## One engine, two libraries, one kernel
 
 build123d is the engine for new parts. It is the more current API (builder and algebra modes,
-proper selectors), and the code CAD skill and its viewer are built on it.
+proper selectors), and the model skill and the viewer are built on it.
 
 CadQuery stays only as a library runtime, because cq-gridfinity (MIT, maintained, on PyPI) is
 the most complete gridfinity generator for Python and porting it buys nothing. The two share the
@@ -46,13 +46,13 @@ memory (`Shape.cast(cq_shape.wrapped)`), so a bin from cq-gridfinity can be cut,
 combined with build123d code before export.
 
 The decision holds until CadQuery ships on OCP 8. Then unpin both, rerun the gridfinity match
-check (`meshcheck.py` against the last known STLs), and keep whichever pair passes.
+check (`golem compare` against the last known STLs), and keep whichever pair passes.
 
 ## The part manifest
 
 Every generated part leaves `<name>.stl`, `<name>.step` when the source is a solid, and
 `<name>.cad.json`: kind, source script, params, the regen command, output paths, volume and size,
-filament slot when known. `kit/part.py` writes it: `emit()` from a model script, `record` for a
+filament slot when known. `golem.part` writes it: `emit()` from a model script, `record` for a
 file another tool made (a project script that takes names, a Blender script). The schema is in
 the module docstring.
 
@@ -61,21 +61,27 @@ part be rebuilt from outside its own script: from Blender, from a batch, from a 
 
 ## Blender is the review and edit surface
 
-`to_blender.py` imports an STL with its manifest: the full manifest on the object as
+`golem blender import` brings in an STL with its manifest: the full manifest on the object as
 `bambu_cad`, and every param as its own `cad_<name>` custom property, editable in the N panel.
-After editing a param, `regen_cad.py` reruns the generator and swaps the mesh in place, keeping
+After editing a param, `golem blender regen` reruns the generator and swaps the mesh in place, keeping
 position, plate, materials and modifiers. Mesh edits and modifiers are the person's; they ride
-on top and are applied at export. `from_blender.py --stl-dir` writes each STL with its manifest
+on top and are applied at export. `golem blender export --stl-dir` writes each STL with its manifest
 back beside it, params as edited and a list of modifiers applied, so a part edited in Blender
 still says where it came from.
 
 Blender-native parts (a badge modeled in Blender Python, a sculpt) enter the same way: run the
-script, then `part.py record` the STL with `--kind blender` and a regen command that runs
+script, then `golem record` the STL with `--kind blender` and a regen command that runs
 Blender in the background.
+
+## One viewer, one export
+
+Every kind of model ends as `<name>.glb` plus `<name>.scene.json`, so one viewer serves them all
+and a note always arrives the same way. CAD faces are tagged per vertex and described in the
+scene record, which is what lets a note name a hole rather than a point in space.
 
 ## One exit to the printer
 
-`from_blender.py` writes a Studio 3MF against a template project, which carries the printer,
+`golem blender export` writes a Studio 3MF against a template project, which carries the printer,
 filaments and process. The command-line slicer then reports time, grams and swap time per plate
 without touching the Studio window, which the person may be using. The app is for what needs
 eyes: the final look in Preview, and Print.
@@ -87,5 +93,5 @@ eyes: the final look in Preview, and Print.
 | cq-gridfinity | MIT, on PyPI, active | Dependency, pinned. Not vendored. |
 | MCP for Blender (formerly blender-mcp) | GPL 3 since 2.4 (MIT before), active | Optional, not wired in. Gives a live link to an open Blender (run Python, look at the viewport), which file round trips cannot. Costs: an unauthenticated local socket that runs any Python, anonymous telemetry unless `DISABLE_TELEMETRY=true`, and an addon the person installs. Turn it on per machine if live editing is wanted. |
 | text-to-cad | MIT, build123d based | Not vendored. Its installer adds itself to every agent and auto-updates, and it slices with OrcaSlicer, which would be a second exit. Worth reading for ideas. |
-| Community build123d skills | Unreviewed, mixed | Not vendored; the code CAD skill already covers the API traps met in practice. |
+| Community build123d skills | Unreviewed, mixed | Not vendored; the model skill already covers the API traps met in practice. |
 | gflabel | build123d gridfinity labels | Not needed yet; a candidate if label strips multiply. |

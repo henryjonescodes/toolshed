@@ -1,8 +1,8 @@
 """Level-of-detail variants of a scene GLB, registered beside it so the viewer can switch between them.
 
-    python -m golem.lod house.glb --tol 0.02 0.05 --min-size 0.3
-    python -m golem.lod house.glb --list
-    python -m golem.lod house.glb --mix               # compose <stem>.lodmix.json into the "mix" variant
+    golem lod house.glb --tol 0.02 0.05 --min-size 0.3
+    golem lod house.glb --list
+    golem lod house.glb --mix               # compose <stem>.lodmix.json into the "mix" variant
 
 Each variant is <stem>.lod-<label>.glb beside the model, listed in <stem>.lods.json with its triangle
 count and how it was made. A scene script registers hand-made variants the same way with

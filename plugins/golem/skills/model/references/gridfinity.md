@@ -69,7 +69,7 @@ The helpers in golem's kit, on top of cq-gridfinity. Each returns a CadQuery wor
   Baseplates start hidden, since they are usually already in the drawer.
 - Pulled in from a drawer project: `light_bin`, `stack_tray`, `split_tray`, `handle_bin`,
   `tailed_baseplate`, `back_lip`, `corner_bar`, `flush_height`.
-- Command line: `python -m golem.gridfinity bin 2x2x7 --rows "16,#nut,#washer/6,8,12" --name m3`.
+- Command line: `~/.golem/bin/golem gridfinity bin 2x2x7 --rows "16,#nut,#washer/6,8,12" --name m3`.
 
 gflabel (pinned in golem's requirements) also makes complete Cullenect, Pred and Modern labels
 from the command line, with nut, washer, bolt and magnet symbols, when its own text style is

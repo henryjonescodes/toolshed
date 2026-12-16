@@ -6,8 +6,6 @@ cadquery==2.8.0
 cqgridfinity==0.5.7
 # Gridfinity labels (Cullenect, Pred and others) for golem.gridfinity.
 gflabel==0.2.0
-ocp_viewer==1.4.0
-ocp_vscode==4.4.0
 numpy
 matplotlib
 # The scene kit (golem.scene): mesh parts, GLB export, per-filament booleans for print STLs.

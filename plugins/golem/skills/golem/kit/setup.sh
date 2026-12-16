@@ -1,7 +1,8 @@
 #!/bin/sh
 # Install, repair or refresh golem's local environment in $GOLEM_HOME (default ~/.golem):
-#   venv/         Python with build123d and CadQuery on one OCP kernel, the viewer, cq-gridfinity
-#   lib/golem/    the golem helper package (cadkit, part, meshcheck, fcparam), on the venv's path
+#   venv/         Python with build123d and CadQuery on one OCP kernel, cq-gridfinity
+#   lib/golem/    the golem helper package (the `golem` command's code), on the venv's path
+#   bin/golem     the one command
 #   config.md     machine values: models folder, Blender and Bambu Studio paths
 #   viewer/       the review viewer (Vite + React Three Fiber), node_modules installed in place
 #
@@ -42,6 +43,12 @@ sync_viewer() {
   fi
 }
 
+write_command() {
+  mkdir -p "$HOME_DIR/bin"
+  printf '#!/bin/sh\nexec "%s/bin/python" -m golem "$@"\n' "$VENV" > "$HOME_DIR/bin/golem"
+  chmod +x "$HOME_DIR/bin/golem"
+}
+
 sync_lib() {
   mkdir -p "$LIB/golem"
   if ! diff -rq -x __pycache__ "$KIT/golem" "$LIB/golem" >/dev/null 2>&1; then
@@ -60,6 +67,7 @@ if [ "$MODE" = "--quick" ]; then
     echo "golem: this session's plugin is older than the installed helpers; left them alone"
   elif [ -d "$HOME_DIR" ]; then
     sync_lib
+    write_command
     VIEWER_DEPS=
     sync_viewer
     if [ -n "$VIEWER_DEPS" ] || [ ! -d "$HOME_DIR/viewer/node_modules" ]; then
@@ -124,6 +132,7 @@ fi
 cp "$PINS" "$HOME_DIR/requirements.txt"
 
 sync_lib
+write_command
 VIEWER_DEPS=
 sync_viewer
 if command -v npm >/dev/null 2>&1; then
@@ -144,6 +153,6 @@ if [ ! -e "$CONFIG" ]; then
   echo "wrote $CONFIG: fill in the models folder"
 fi
 
-"$VENV/bin/python" -c "import build123d, cadquery, cqgridfinity, ocp_viewer, trimesh, manifold3d, golem.scene, golem; print('imports ok: build123d', build123d.__version__, 'cadquery', cadquery.__version__, 'trimesh', trimesh.__version__, 'golem', golem.__version__)"
+"$VENV/bin/python" -c "import build123d, cadquery, cqgridfinity, trimesh, manifold3d, golem.scene, golem; print('imports ok: build123d', build123d.__version__, 'cadquery', cadquery.__version__, 'trimesh', trimesh.__version__, 'golem', golem.__version__)"
 [ -x "$BLENDER" ] && echo "blender: $BLENDER" || echo "blender: not found (set BLENDER)"
 [ -x "$STUDIO" ] && echo "bambu studio: $STUDIO" || echo "bambu studio: not found (set BAMBU_STUDIO)"

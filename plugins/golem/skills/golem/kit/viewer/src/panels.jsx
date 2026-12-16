@@ -93,7 +93,7 @@ function Versions({ file, lods, base, pick, tris, mixed }) {
   const full = Math.max(...rows.map((l) => l.tris || 0), 1);
   const mix = lods.find((l) => l.label === "mix");
   return (
-    <Section title="Versions" info={`The detail version for every part. A part's level tag overrides it, composing a mix. Cut another: python -m golem.lod ${file} --tol 0.05 --min-size 0.3`}
+    <Section title="Versions" info={`The detail version for every part. A part's level tag overrides it, composing a mix. Cut another: golem lod ${file} --tol 0.05 --min-size 0.3`}
       summary={mixed && mix ? `mix of ${base || "full"}, ${Math.round(mix.tris / 1000)}k` : `${base || "full"}, ${Math.round((rows.find((l) => l.label === base)?.tris || 0) / 1000)}k`}
       tools={<span className="muted">{mixed && mix ? `mix ${Math.round(mix.tris / 1000)}k` : rows.length}</span>}>
       <Rows>
@@ -219,7 +219,7 @@ export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, o
     <Panel id="print" title="3D printing" extra={printer.printer && <span className="muted">{printer.printer}</span>}>
       {k && size ? (
         <Stats items={[
-          ["scale", meta.unit === "m" ? `1:${Math.round(1000 / k)}` : `${fmt(k)} mm/${meta.unit}`],
+          ["scale", meta.unit === "m" ? `1:${Math.round(1000 / k)}` : meta.unit === "mm" && k === 1 ? "full size" : `${fmt(k)} mm/${meta.unit}`],
           ["footprint", `${fmt(size[0] * k)} × ${fmt(size[1] * k)}`],
           ["height", `${fmt(size[2] * k)} mm`],
         ]} />
@@ -268,6 +268,7 @@ export function ReviewPanel({ comments, change, send, review, active, flyTo }) {
             <button className="ghost small" onClick={(e) => { e.stopPropagation(); setStatus(c); }}>{c.status === "resolved" ? "reopen" : "resolve"}</button>
             <button className="ghost small" onClick={(e) => { e.stopPropagation(); change({ delete: c.id }); }}>x</button>
           </div>
+          {c.face && <div className="muted">{c.face.feature ? `${c.face.feature}: ` : ""}{c.face.label}</div>}
           <p>{c.text}</p>
           {c.reply && <p className="reply">{c.reply}</p>}
           {(c.thread || []).map((t) => <p key={t.by + t.at} className={t.by === "agent" ? "reply" : "followup"}>{t.text}</p>)}

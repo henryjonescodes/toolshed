@@ -1,7 +1,7 @@
 """A gridfinity bin with a finger notch cut in the front wall: cq-gridfinity makes the bin,
 build123d makes the cut. Copy this into <models>/models/ and change it.
 
-  ~/.golem/venv/bin/python models/notched_bin.py [--out exports] [--param notch_w=30 ...]
+  ~/.golem/venv/bin/python models/notched_bin.py [--out build] [--param notch_w=30 ...]
 
 Writes <name>.stl, <name>.step and <name>.cad.json (the part manifest) to --out.
 """

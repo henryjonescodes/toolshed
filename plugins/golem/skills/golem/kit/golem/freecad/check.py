@@ -1,7 +1,7 @@
 """Open a STEP file in FreeCAD without the GUI and print its volume and bounding box.
 
 Run with FreeCAD's command line interpreter:
-    freecadcmd freecad_check.py --pass <file.step> [more.step ...]
+    freecadcmd check.py --pass <file.step> [more.step ...]
 """
 
 import sys
@@ -11,7 +11,7 @@ import Part
 args = sys.argv[sys.argv.index("--pass") + 1 :] if "--pass" in sys.argv else sys.argv[1:]
 paths = [a for a in args if a.lower().endswith((".step", ".stp"))]
 if not paths:
-    print("usage: freecadcmd freecad_check.py --pass <file.step>")
+    print("usage: freecadcmd check.py --pass <file.step>")
     sys.exit(1)
 
 for path in paths:

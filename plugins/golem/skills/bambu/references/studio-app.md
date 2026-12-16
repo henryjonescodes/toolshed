@@ -1,19 +1,14 @@
----
-name: bambu-plate-batch
-description: "Gather a MakerWorld collection (or a folder of 3MF files) into one Bambu Studio project on the Mac: download each model's print profile, import them as geometry into one project, set copy counts, split them across plates, set filaments (one color, per-object colors matched to the loaded spools, or a filament swatch per spool), arrange, size and place the prime tower, slice and report time and grams per plate. Drives the Bambu Studio app through computer use. Never presses Print. Triggers on: '/bambu-plate-batch', 'put these on a plate', 'put my collection on one plate', 'batch these prints', 'combine these models in bambu studio', 'work in bambu studio with me', 'set up a plate from my makerworld collection', 'print swatches of my filaments', 'make the prime tower smaller'."
----
-
 # Bambu Studio plate batch
 
 Bambu Lab ships no Claude skill or MCP server. Community MCP servers exist, but they
-rely on extracted printer certificates. This skill drives the installed Bambu Studio
+rely on extracted printer certificates. This procedure drives the installed Bambu Studio
 app with computer use instead, plus the shell for the files it downloads.
 
 The person presses Print themselves. Stop at a sliced, saved project.
 
 Studio is often in use by the person, or showing a print in progress. Ask before driving it,
 and again after a pause. Work that needs no clicking (slicing a file, comparing settings,
-reading the G-code, packing parts into a project) goes through the command-line Bambu skill
+reading the G-code, packing parts into a project) goes through `references/slicing.md`
 instead, which leaves the app alone. Never save the person's open project for them; leave
 Cmd+S to them unless they ask.
 

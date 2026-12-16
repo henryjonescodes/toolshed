@@ -5,13 +5,18 @@ takes a dimension takes an expression string, so the feature stays bound to the 
 for example "Params.outer_w - 2 * Params.wall". Plain numbers are expressions too ("0.8").
 """
 
+import json
 import math
+import os
+import subprocess
+import sys
 
 import FreeCAD as App
 import Part
 import Sketcher
 
 V = App.Vector
+_declared = {}
 
 
 def new_doc(name):
@@ -20,6 +25,10 @@ def new_doc(name):
 
 def make_params(doc, params, name="Params"):
     """params: list of (alias, value or "=formula", note). Returns the sheet."""
+    given = json.loads(os.environ.get("GOLEM_PARAMS") or "{}")
+    defaults = {alias: value for alias, value, _ in params}
+    params = [(alias, given.get(alias, value), note) for alias, value, note in params]
+    _declared.update(defaults=defaults, values={alias: value for alias, value, _ in params})
     sheet = doc.addObject("Spreadsheet::Sheet", name)
     sheet.set("A1", "name")
     sheet.set("B1", "value")
@@ -175,6 +184,27 @@ def set_param(doc, alias, value, sheet_name="Params"):
     sheet.set(sheet.getCellFromAlias(alias), str(value))
 
 
-def save(doc, path):
+def save(doc, path, review=True):
+    """Save the FCStd, then put its bodies in the golem viewer through the same export as build123d
+    parts. FreeCAD cannot import golem's venv, so the STEP goes through golem's Python."""
     doc.saveAs(path)
     print(f"wrote {path}")
+    if not review:
+        return
+    stem = os.path.splitext(path)[0]
+    shapes = [o.Shape for o in doc.Objects if o.TypeId == "PartDesign::Body" and not o.Shape.isNull()]
+    if not shapes:
+        return
+    step = stem + ".step"
+    (shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)).exportStep(step)
+    home = os.environ.get("GOLEM_HOME") or os.path.expanduser("~/.golem")
+    script = next((os.path.abspath(a) for a in sys.argv if a.endswith(".py")), None)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "GOLEM_PARAMS"))}
+    env["PYTHONPATH"] = os.path.join(home, "lib")
+    if script:
+        freecadcmd = os.path.join(App.getHomePath(), "bin", "freecadcmd")
+        env["GOLEM_SOURCE"] = json.dumps({"script": script, "cwd": os.getcwd(), "python": freecadcmd,
+                                          "rebuild": [freecadcmd, script], **_declared})
+    done = subprocess.run([os.path.join(home, "venv", "bin", "python"), "-m", "golem", "show", step],
+                          env=env, capture_output=True, text=True)
+    print(done.stdout + done.stderr, end="")

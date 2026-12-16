@@ -1,7 +1,7 @@
 """Support check: where a scene's print solids overhang air steeply enough to need supports.
 
-    python -m golem.overhang house.glb                  # 45 degrees, bridges up to 10 mm
-    python -m golem.overhang house.glb --angle 50 --bridge 6
+    golem supports house.glb                  # 45 degrees, bridges up to 10 mm
+    golem supports house.glb --angle 50 --bridge 6
 
 A face needs support when it faces down more steeply than the angle (measured from vertical), is
 above the bed, and has air under it rather than another solid of the model. Flat ceilings are

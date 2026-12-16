@@ -20,7 +20,7 @@ import sys
 import bpy
 from mathutils import Matrix, Vector
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import studio3mf as s3  # noqa: E402
 
 SUP = "/System/Library/Fonts/Supplemental/"

@@ -296,6 +296,8 @@ class Scene:
         self.palettes = {k: {s: (v if isinstance(v, dict) else {"color": v}) for s, v in p.items()}
                          for k, p in {**(palettes or {}), **({"print": filaments} if filaments else {})}.items()}
         self.mm_per_unit = None
+        self.source = None   # golem.part.script_source()
+        self.cad = None      # face table of a CAD part (golem.brep)
         self.parts: list[Part] = []
         self._names: set[str] = set()
         self.t0 = time.time()
@@ -328,6 +330,7 @@ class Scene:
             "mm_per_unit": self.mm_per_unit, "bounds": [lo.tolist(), hi.tolist()],
             "triangles": sum(len(p.mesh.faces) for p in self.parts), "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "parts": [{"name": p.name, "slot": p.slot, "tris": len(p.mesh.faces)} for p in self.parts],
+            "source": self.source, "cad": self.cad,
         }, indent=1))
 
     def export_glb(self, path):
@@ -347,10 +350,11 @@ class Scene:
                 groups.add(p.group)
             m = p.mesh.copy()
             m.apply_transform(ZUP_TO_YUP)
-            try:
-                m = m.smooth_shaded
-            except Exception:
-                pass
+            if "_face" not in m.vertex_attributes:   # CAD meshes already split their edges
+                try:
+                    m = m.smooth_shaded
+                except Exception:
+                    pass
             m.visual = trimesh.visual.TextureVisuals(material=mats[p.slot])
             sc.add_geometry(m, node_name=p.name, geom_name=p.name, parent_node_name=p.group)
         Path(path).write_bytes(trimesh.exchange.gltf.export_glb(sc, include_normals=True))
@@ -378,6 +382,8 @@ class Scene:
         stem = f"{self.name}.lod-{variant}" if variant else self.name
         glb = out / f"{stem}.glb"
         self.mm_per_unit = mm_per_unit
+        from golem.part import script_source
+        self.source = self.source or script_source(out)
         self.export_glb(glb)
         lo, hi = self.bounds()
         tris = sum(len(p.mesh.faces) for p in self.parts)
@@ -388,6 +394,9 @@ class Scene:
         size = hi - lo
         print(f"{self.name}: {len(self.parts)} parts, {tris} tris, "
               f"{size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} -> {glb} ({time.time() - self.t0:.1f}s)")
+        from golem.review import viewer_url
+        if viewer_url(glb):
+            print(f"  review: {viewer_url(glb)}")
         if _flag("--png"):
             for f in render(glb, views):
                 print(f"  png: {f}")

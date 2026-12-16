@@ -1,8 +1,8 @@
 """The agent's side of the viewer's review notes.
 
-    python -m golem.review wait [<folder or model.glb>] [--timeout S]   block until the person presses Send
-    python -m golem.review list [<folder or model.glb>] [--all]         open notes, without waiting
-    python -m golem.review reply <model.glb> <n> "<text>"               answer note n; the person resolves it
+    golem review wait [<folder or model.glb>] [--timeout S]   block until the person presses Send
+    golem review list [<folder or model.glb>] [--all]         open notes, without waiting
+    golem review reply <model.glb> <n> "<text>"               answer note n; the person resolves it
 
 Without a path, the models folder is GOLEM_MODELS, else the Models line of golem's config.md.
 The viewer keeps <name>.comments.json (the notes) and <name>.review.json (when they were sent) beside
@@ -16,6 +16,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 SKIP = {"node_modules", ".git", "_old", "downloads"}
 HEARTBEAT = ".golem-listening"
@@ -30,6 +31,18 @@ def models_root():
     if not found:
         sys.exit("no models folder: pass a path, set GOLEM_MODELS, or fill in the Models line of config.md")
     return Path(found.group(1))
+
+
+def viewer_url(model):
+    """The viewer's link to a model, or None when it sits outside the models folder."""
+    try:
+        rel = Path(model).resolve().relative_to(models_root().resolve())
+    except (SystemExit, ValueError):
+        return None
+    home = Path(os.environ.get("GOLEM_HOME") or Path.home() / ".golem")
+    config = home / "config.md"
+    port = re.search(r"^- Viewer port: `(\d+)`", config.read_text() if config.exists() else "", re.M)
+    return f"http://localhost:{port.group(1) if port else 3940}/?f={quote(rel.as_posix())}"
 
 
 def _now():
@@ -86,8 +99,23 @@ def waiting(note):
 def describe(comments_file, notes):
     model = _model(comments_file)
     lines = [f"{model}"]
+    if viewer_url(model):
+        lines.append(f"  viewer: {viewer_url(model)}")
+    source = _read(model.with_name(model.name[: -len(".glb")] + ".scene.json"), {}).get("source")
+    if source:
+        lines.append(f"  built by {source['script']}")
+        changed = [f"{k}={v} (script default {source['defaults'].get(k)})" for k, v in source.get("params", {}).items()
+                   if str(v) != str(source.get("defaults", {}).get(k))]
+        if changed:
+            lines.append(f"  params changed in the viewer, not yet in the script: {', '.join(changed)}")
     for note in notes:
         lines.append(f"  #{note['n']} on {note.get('part')} ({note.get('slot')}) at {note.get('point')}: {note.get('text')}")
+        face = note.get("face")
+        if face:
+            feature = f"feature {face['feature']}, " if face.get("feature") else ""
+            params = f", shaped by {', '.join(face['params'])}" if face.get("params") else ""
+            size = " x ".join(f"{v:g}" for v in face.get("size", []))
+            lines.append(f"      face: {feature}{face.get('label')} (centre {face.get('center')}, {size} mm{params})")
         if note.get("reply"):
             lines.append(f"      agent: {note['reply']}")
         for entry in note.get("thread") or []:
@@ -96,6 +124,9 @@ def describe(comments_file, notes):
             lines.append(f"      screenshot: {model.parent / note['shot']}")
         if _rebuilt_since(model, note):
             lines.append("      the model was rebuilt after this note was pinned")
+    open_ones = [n for n in notes if waiting(n)]
+    if open_ones:
+        lines.append(f"  next: change the script, rebuild, then for each note: golem review reply {model} {open_ones[0]['n']} \"what changed\"")
     return "\n".join(lines)
 
 

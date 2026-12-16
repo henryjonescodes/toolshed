@@ -2,7 +2,7 @@
 
 Run with FreeCAD's interpreter. Arguments after --pass reach the script and are not opened as
 documents:
-    freecadcmd freecad_param_check.py --pass model.FCStd height_units=5 wall=2
+    freecadcmd param_check.py --pass model.FCStd height_units=5 wall=2
 
 Prints volume and bounding box of every PartDesign body before and after, plus any object left
 in an error state. Never saves the file.
@@ -16,7 +16,7 @@ args = sys.argv[sys.argv.index("--pass") + 1 :] if "--pass" in sys.argv else []
 paths = [a for a in args if a.lower().endswith(".fcstd")]
 changes = [a.split("=", 1) for a in args if "=" in a]
 if len(paths) != 1:
-    print("usage: freecadcmd freecad_param_check.py --pass <file.FCStd> alias=value ...")
+    print("usage: freecadcmd param_check.py --pass <file.FCStd> alias=value ...")
     sys.exit(1)
 
 doc = App.openDocument(paths[0])

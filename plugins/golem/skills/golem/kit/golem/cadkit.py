@@ -1,12 +1,9 @@
 """Small build123d helpers shared by model scripts: sections, stepped lofts, and finishing.
 
-finish() is for scripts without params (golem.part.emit is the call for new ones): it exports STEP,
-STL and the viewer's GLB, prints validity, volume and bounding box.
+finish() is golem.part.emit for scripts that name their own output folder.
 """
 
-from pathlib import Path
-
-from build123d import Plane, RectangleRounded, Unit, export_step, export_stl, loft
+from build123d import Plane, RectangleRounded, loft
 
 
 def rounded_section(z, width, depth, radius):
@@ -35,29 +32,9 @@ def report(part):
     print(f"bbox_max=({bb.max.X:.3f}, {bb.max.Y:.3f}, {bb.max.Z:.3f})")
 
 
-def show_safely(part, name):
-    try:
-        from ocp_viewer import show
-
-        show(part, names=[name])
-    except Exception as exc:  # a missing viewer must not block exports
-        print(f"viewer: skipped ({exc})")
-
-
-def finish(part, name, out_dir, step=True, stl=True, show=True):
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if step:
-        path = out_dir / f"{name}.step"
-        export_step(part, path, unit=Unit.MM)
-        print(f"wrote {path}")
-    if stl:
-        path = out_dir / f"{name}.stl"
-        export_stl(part, path)
-        print(f"wrote {path}")
-        from golem.part import review_glb
-        print(f"wrote {review_glb(str(path), name)}")
+def finish(part, name, out_dir, step=True):
+    """golem.part.emit for scripts that name their own output folder."""
+    from golem.part import emit
+    emit(part, name, out=str(out_dir), step=step)
     report(part)
-    if show:
-        show_safely(part, name)
     return part

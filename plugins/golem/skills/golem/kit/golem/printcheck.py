@@ -1,9 +1,9 @@
 """Printability check: where a scene is too thin for a nozzle, measured on its per-slot print solids.
 
-    python -m golem.printcheck house.glb               # every nozzle in golem's config
-    python -m golem.printcheck house.glb --nozzle 0.4 0.2
-    python -m golem.printcheck house.glb --where              # where the flagged faces are, per part
-    python -m golem.printcheck house.glb --where main/roof    # just those parts
+    golem check house.glb               # every nozzle in golem's config
+    golem check house.glb --nozzle 0.4 0.2
+    golem check house.glb --where              # where the flagged faces are, per part
+    golem check house.glb --where main/roof    # just those parts
 
 Reads <stem>_<slot>.stl beside the model (a scene script writes them with --print), or builds the
 same per-slot solids from the GLB when they are missing (a detail version from golem.lod), and

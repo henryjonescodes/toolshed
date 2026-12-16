@@ -1,8 +1,8 @@
 """Color swaps by layer: which filaments each layer needs, how many swaps that costs, and which parts cause them.
 
-    python -m golem.swaps house.glb                     # extruders from golem's config
-    python -m golem.swaps house.glb --extruders 1       # as if every filament shared one nozzle
-    python -m golem.swaps house.glb --suggest           # which recolors save the most swaps
+    golem swaps house.glb                     # extruders from golem's config
+    golem swaps house.glb --extruders 1       # as if every filament shared one nozzle
+    golem swaps house.glb --suggest           # which recolors save the most swaps
 
 Slots that name the same spool in the print palette count as one filament, so two slots printed in
 the same black never swap. On a printer with more than one extruder, each filament's "nozzle" in

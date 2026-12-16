@@ -30,13 +30,13 @@ import sys
 import bpy
 
 if "__file__" in globals():
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     import studio3mf as s3
 except ImportError:  # run from the Text Editor: the module sits beside this script on disk
     text = bpy.context.space_data.text if bpy.context.space_data and hasattr(bpy.context.space_data, "text") else None
     if text and text.filepath:
-        sys.path.insert(0, os.path.dirname(bpy.path.abspath(text.filepath)))
+        sys.path.insert(0, os.path.dirname(os.path.dirname(bpy.path.abspath(text.filepath))))
     import studio3mf as s3
 
 GEOMETRY = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
@@ -209,6 +209,9 @@ def main(argv):
         json.dump(report, open(opts["--report"], "w"), indent=1)
     if missing:
         sys.exit(f"no filament for {missing}: set bambu_filament, use an F<n> material, or pass --default-filament")
+    if not os.path.isfile(template or ""):
+        sys.exit("no Studio project to take print settings from. Re-run  with "
+                 "--template <any 3MF saved by Bambu Studio for your printer>")
     n = s3.write(os.path.abspath(out), proj, template)
     print(f"from_blender: {len(proj.objects)} objects, {n} parts, {sum(1 for r in report if r['status'] == 'skipped')} skipped -> {out}")
     if "--stl-dir" in opts:

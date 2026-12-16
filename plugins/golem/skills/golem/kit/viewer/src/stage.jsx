@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useThree } from "@react-three/fiber";
 import { Html, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { faceAt } from "./cad.jsx";
 import { TONE, fmt, swapTone } from "./ui.jsx";
 
 // Scene-kit GLBs are Y-up; their scripts are Z-up. Model coords = (x, -z, y).
@@ -11,7 +12,7 @@ export const fromModel = ([x, y, z]) => [x, z, -y];
 
 export const VIEWS = {
   iso: [1, 0.8, 1], front: [1, 0.25, 0.001], south: [0.2, 0.35, 1], back: [-1, 0.6, -0.3],
-  north: [0.3, 0.5, -1], top: [0.001, 1, 0.001], low: [1, 0.12, 0.7],
+  north: [0.3, 0.5, -1], top: [0, 1, 0.001], low: [1, 0.12, 0.7],
 };
 
 export const partName = (o) => {
@@ -59,7 +60,7 @@ export function Model({ url, toon, palette, hidden, hiddenGroups, lift, onPick, 
         if (e.delta > 4) return;
         e.stopPropagation();
         const n = e.face ? e.face.normal.clone().transformDirection(e.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-        onPick({ point: e.point.clone(), normal: n, part: partName(e.object), slot: e.object.userData.std?.name });
+        onPick({ point: e.point.clone(), normal: n, part: partName(e.object), slot: e.object.userData.std?.name, face: faceAt(e.object, e.face) });
       }}
       onPointerMove={(e) => { e.stopPropagation(); onHover(partName(e.object)); }}
       onPointerOut={() => onHover(null)}
@@ -174,6 +175,7 @@ export function Draft({ draft, onSave, onCancel }) {
     <Html position={draft.point} zIndexRange={[30, 0]}>
       <div className="draft" onPointerDown={(e) => e.stopPropagation()}>
         <div className="draft-part">{draft.part}</div>
+        {draft.info && <div className="draft-face">{draft.info.feature ? `${draft.info.feature}: ` : ""}{draft.info.label}</div>}
         <textarea ref={box} value={text} placeholder="Note on this spot... (Enter saves, Esc cancels)"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

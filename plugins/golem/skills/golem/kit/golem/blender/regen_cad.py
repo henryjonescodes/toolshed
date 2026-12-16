@@ -21,7 +21,7 @@ import tempfile
 import bpy
 
 if "__file__" in globals():
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import studio3mf as s3  # noqa: E402
 
 

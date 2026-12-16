@@ -15,6 +15,6 @@ In Claude Code:
 
 | Plugin | Description |
 |---|---|
-| [`golem`](plugins/golem/) | Agentic 3D toolkit: model parts as code in build123d with a live viewer and parametric FreeCAD files, move models between programs (Blender round trip with a part manifest), and slice and inspect Bambu Studio projects from the command line or the app. Installs one Python environment in ~/.golem and refreshes its helpers at each session start. |
+| [`golem`](plugins/golem/) | 3D toolkit for agents and people: model parts, gridfinity and scenes as code, review them in one viewer that sends your notes back to the agent, round-trip through Blender, and slice and inspect Bambu Studio projects. Installs one environment in ~/.golem. |
 
 MIT licensed. Vendored skills carry their own license files.

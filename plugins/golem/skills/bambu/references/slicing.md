@@ -1,22 +1,13 @@
----
-name: bambu-cli
-description: "Work with Bambu Studio projects from the shell instead of the app: slice a 3MF with the Studio command line and read each plate's time, grams and per-filament load and unload time, copy a project with settings changed to compare variants (layer height, flush amount, flush into infill, prime tower position), and read sliced G-code to find where color swaps and time go, or to prove whether something in the preview is real plastic. Pairs with the app-driving and Blender skills; never presses Print. Triggers on: '/bambu-cli', 'slice it from the command line', 'how long will this take', 'why is this print so slow', 'too many color changes', 'cut the print time', 'compare slicer settings', 'is that white dot real', 'what will actually print', 'analyze the gcode', 'per layer filament', 'small text prints as dots'."
----
-
-# Bambu Studio from the command line
+# Slicing from the command line
 
 Studio's own binary slices headless, and a sliced project is a zip holding the G-code and a
 summary. That is enough to compare settings, count swaps and check what prints without
 touching the app, which matters when someone else is using it or a print is running.
 
-The scripts are in `scripts/`. Run the plain ones with `python3 -I`, so a stray file in the
-working folder (an `inspect.py`, a `json.py`) cannot shadow a standard module.
-`gcode_topview.py` needs numpy and matplotlib; use any Python that has them.
-
 ## Slice and read the result
 
 ```bash
-python3 -I scripts/slice.py <project.3mf> [<out.3mf>] [--plate N] [--json]
+~/.golem/bin/golem slice <project.3mf> [<out.3mf>] [--plate N] [--json]
 ```
 
 Per plate it prints time, grams, and per filament slot the grams, the nozzle group it was
@@ -47,8 +38,8 @@ What the numbers mean:
 ## Variants
 
 ```bash
-python3 -I scripts/settings.py <in.3mf> --show layer_height flush_multiplier flush_into_infill
-python3 -I scripts/settings.py <in.3mf> <out.3mf> layer_height=0.28 flush_multiplier=0.6 flush_into_infill=1
+~/.golem/bin/golem settings <in.3mf> --show layer_height flush_multiplier flush_into_infill
+~/.golem/bin/golem settings <in.3mf> <out.3mf> layer_height=0.28 flush_multiplier=0.6 flush_into_infill=1
 ```
 
 A plain value given to a list setting fills every entry (`flush_multiplier` has one per
@@ -81,7 +72,7 @@ dots with the classic wall generator: strokes thinner than two lines get gaps or
 the preview hides it well. Slice inlaid text with:
 
 ```bash
-python3 -I scripts/settings.py <in.3mf> <out.3mf> wall_generator=arachne initial_layer_line_width=0.42
+~/.golem/bin/golem settings <in.3mf> <out.3mf> wall_generator=arachne initial_layer_line_width=0.42
 ```
 
 Arachne varies the line width to fill thin strokes, and a first layer line near the nozzle
@@ -94,19 +85,19 @@ layers.
 ## What prints where
 
 ```bash
-python3 -I scripts/gcode_layers.py <sliced.3mf> [--plate N] [--top K] [--by-feature]
-<python with numpy> -I scripts/gcode_topview.py <sliced.3mf> <out.png> [--plate N] [--box x0,y0,x1,y1] [--zmax Z]
+~/.golem/bin/golem layers <sliced.3mf> [--plate N] [--top K] [--by-feature]
+~/.golem/bin/golem topview <sliced.3mf> <out.png> [--plate N] [--box x0,y0,x1,y1] [--zmax Z]
 ```
 
-`gcode_layers.py` prints extrusion per slot per layer and totals: layers per slot, layers
-with more than one slot, tool changes. `gcode_topview.py` paints the topmost filament at
+`layers` prints extrusion per slot per layer and totals: layers per slot, layers
+with more than one slot, tool changes. `topview` paints the topmost filament at
 each point from extrusion moves only, in the project's colors; `--zmax` stops at a height.
 
 ```bash
-python3 -I scripts/support_audit.py <plate.gcode> <tool> <zmax> [--min-air PCT] [--where]
+~/.golem/bin/golem support-audit <plate.gcode> <tool> <zmax> [--min-air PCT] [--where]
 ```
 
-`support_audit.py` answers "what does this print on": per layer, the feature under each point
+`support-audit` answers "what does this print on": per layer, the feature under each point
 of one tool's extrusions, or AIR. Run it when islands look unsupported in the preview, on the
 G-code of the slice the person will print (unzip `Metadata/plate_<n>.gcode` from the sliced 3MF).
 

@@ -1,26 +1,22 @@
 ---
-name: blender-bambu-bridge
-description: "Round-trip 3D printing work between Blender and Bambu Studio: turn a Studio 3MF, a multi-part model or CAD STLs into an editable Blender file (one material per filament in the project's colors, a collection per plate, an empty per Studio object with its parts as children, the bed and build volume as reference, every Studio setting and generator record kept as custom properties, millimetre units), and export the edited scene back to a sliceable Studio project and STLs without dropping objects. Also adds quick test pieces: a height band cut from a multicolor model, and a font tile for inlaid text. Triggers on: '/blender-bambu-bridge', 'open it in blender', 'send this to blender', 'preview in blender', 'I want to edit it in blender', 'bring my blender changes back', 'export from blender to bambu', 'blender to 3mf', 'make a test band', 'font tester', 'test the text inlay'."
+name: blender
+description: "Anything done in Blender for 3D printing: sculpted and artistic models, text and badges, and the round trip with Bambu Studio: turn a Studio 3MF, a multi-part model or CAD STLs into an editable Blender file (one material per filament in the project's colors, a collection per plate, an empty per Studio object with its parts as children, the bed and build volume as reference, every Studio setting and generator record kept as custom properties, millimetre units), and export the edited scene back to a sliceable Studio project and STLs without dropping objects. Also adds quick test pieces: a height band cut from a multicolor model, and a font tile for inlaid text. Triggers on: '/blender', 'open it in blender', 'send this to blender', 'preview in blender', 'I want to edit it in blender', 'bring my blender changes back', 'export from blender to bambu', 'blender to 3mf', 'make a test band', 'font tester', 'test the text inlay'."
 ---
 
-# Blender and Bambu Studio round trip
+# Blender
 
 Blender is the editing surface; Studio is the slicer. `to_blender.py` builds a .blend that
 carries everything needed to rebuild the Studio project, and `from_blender.py` rebuilds it,
 including whatever was changed or added in Blender. Settings never pass through Blender: they
 come from a Studio-saved 3MF used as the template, so slicing behaves as it did before.
 
-Scripts are in `scripts/`. Blender runs them headless:
-
 ```bash
-<blender> --background --factory-startup --python scripts/to_blender.py -- <out.blend> <inputs...> [--template <studio.3mf>] [--no-bed]
-<blender> --background <file.blend> --python scripts/from_blender.py -- <out.3mf> [--stl-dir <dir>] [--default-filament N] [--skip-hidden] [--report <json>]
+~/.golem/bin/golem blender import <out.blend> <inputs...> [--template <studio.3mf>] [--no-bed]
+~/.golem/bin/golem blender export <file.blend> <out.3mf> [--stl-dir <dir>] [--default-filament N] [--skip-hidden] [--report <json>]
+~/.golem/bin/golem show <out.3mf>
 ```
 
-On a Mac `<blender>` is `/Applications/Blender.app/Contents/MacOS/Blender`. Use absolute paths
-for every file. `from_blender.py` also runs from Blender's Text Editor with no arguments and
-writes `<blend name>_bambu.3mf` beside the .blend. Slice and read the result with the
-command-line Bambu skill.
+Use absolute paths. `import` takes the template from the Studio template line of `~/.golem/config.md` when none is given. `export` writes a sliceable project; `show` puts it in the golem viewer in its filament colors, where the person pins notes. Slice it with the Bambu skill.
 
 ## Inputs
 
@@ -72,7 +68,7 @@ Blender is the position Studio uses. Units are millimetres, one Blender unit per
 Change a `cad_<name>` property in the object's Custom Properties, then:
 
 ```bash
-<blender> --background <file.blend> --python scripts/regen_cad.py -- [--object NAME] [--all] --save <file.blend>
+~/.golem/bin/golem blender regen <file.blend> [--object NAME] [--all] --save <file.blend>
 ```
 
 or run `regen_cad.py` from the Text Editor in an open file. It reruns the manifest's regen
@@ -93,7 +89,7 @@ manifest beside it: params as edited, plus the modifiers applied on top in Blend
 - **Blender drops materials with no users when it saves**, so filament slots nothing uses yet
   would vanish and could not be assigned later. The importer marks them fake-user.
 - **A second filament adds a prime tower** at the template's position, and the slice fails
-  if a part sits there. Move the part, or the tower with the command-line skill's settings copy.
+  if a part sits there. Move the part, or the tower with the Bambu skill's settings copy.
 - **A large project zip must be read in one pass**; reopening entries can fail with
   "Bad magic number". `studio3mf.py` reads every entry once.
 
@@ -114,8 +110,8 @@ manifest beside it: params as edited, plus the modifiers applied on top in Blend
 ## Test pieces
 
 ```bash
-<blender> --background <file.blend> --python scripts/testpieces.py -- band <out.blend> --object <name> --box x0,y0,x1,y1 --z z0:z1 [--plate N] [--at x,y]
-<blender> --background <file.blend> --python scripts/testpieces.py -- fonttile <out.blend> [--text "Mky J-C çae"] [--fonts a.ttf,b.ttf] [--sizes 3.2,4,5] [--base F] [--ink F] [--plate N] [--at x,y]
+~/.golem/bin/golem blender testpiece <file.blend> band <out.blend> --object <name> --box x0,y0,x1,y1 --z z0:z1 [--plate N] [--at x,y]
+~/.golem/bin/golem blender testpiece <file.blend> fonttile <out.blend> [--text "Mky J-C çae"] [--fonts a.ttf,b.ttf] [--sizes 3.2,4,5] [--base F] [--ink F] [--plate N] [--at x,y]
 ```
 
 - **band** cuts a box from every part of one object, in that object's own coordinates, keeps
@@ -126,16 +122,16 @@ manifest beside it: params as edited, plus the modifiers applied on top in Blend
   bottom. Use the characters at risk (accents, thin joins, small loops) rather than whole
   names, so the tile stays small. The first layer prints the ink, so a white brim around a
   dark tile is expected.
-  Slice it with `wall_generator=arachne` and `initial_layer_line_width=0.42` (the command
-  line skill's settings script sets both) and render the first layers top down before
+  Slice it with `wall_generator=arachne` and `initial_layer_line_width=0.42` (the Bambu
+  skill's settings command sets both) and render the first layers top down before
   printing: with the classic wall generator, small text breaks into dots.
 
 ## The `studio3mf` module
 
-`scripts/studio3mf.py` reads and writes Studio projects with the standard library, so plain
+`golem.studio3mf` reads and writes Studio projects with the standard library, so plain
 Python scripts can pack or inspect projects without Blender: `read(path)`, `write(path,
 project, template)`, `read_stl`, `write_stl`, `plate_origin`. Run such scripts with
-`python3 -I` and put `scripts/` on `sys.path` explicitly.
+`~/.golem/venv/bin/python`.
 
 ## Report back
 

@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { Canvas } from "@react-three/fiber";
 import { Bvh, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { CadPanel, FaceHighlight, HardEdges, SectionCut, faceAt } from "./cad.jsx";
 import { ColorsPanel, OutlinerPanel, PrintPanel, ReviewPanel } from "./panels.jsx";
 import { Draft, Model, Overlay, Pin, Rig, Ruler, SwapBands, VIEWS, fromModel, partName, shotWithPin, toModel } from "./stage.jsx";
 import { Toggle, ViewerContext, fmt, useFetched, usePolled } from "./ui.jsx";
@@ -10,13 +11,31 @@ const params = new URLSearchParams(location.search);
 const q = (f) => encodeURIComponent(f);
 const KEY_VIEWS = { 1: "iso", 2: "front", 3: "south", 4: "back", 5: "north", 6: "top", 7: "low" };
 
+// Every model, newest first, grouped by folder. Versions of a model stay out of the list.
 function Picker() {
   const [list, setList] = useState([]);
+  const [find, setFind] = useState("");
   useEffect(() => { fetch("/api/list").then((r) => r.json()).then(setList); }, []);
+  const groups = new Map();
+  for (const m of list) {
+    if (/\.(lod-[^/]*|check-n[^/]*|overhang)\.glb$/.test(m.f) || !m.f.toLowerCase().includes(find.toLowerCase())) continue;
+    const i = m.f.lastIndexOf("/");
+    // build/ is where a script writes; the list names the part.
+    const dir = i < 0 ? "." : m.f.slice(0, i).replace(/\/build(?=\/|$)/, "");
+    groups.set(dir, [...(groups.get(dir) || []), m]);
+  }
+  const open = (m) => m.open > 0 && <span className="badge warn">{m.open} open</span>;
   return (
     <div className="picker">
       <h2>golem viewer</h2>
-      {list.map((m) => <a key={m.f} href={`?f=${q(m.f)}`}>{m.f}</a>)}
+      <input autoFocus placeholder="Find a model" value={find} onChange={(e) => setFind(e.target.value)} />
+      {[...groups].map(([dir, models]) => (
+        <section key={dir}>
+          <h3>{dir}</h3>
+          {models.map((m) => <a key={m.f} href={`?f=${q(m.f)}`}>{m.f.slice(m.f.lastIndexOf("/") + 1, -4)} {open(m)}</a>)}
+        </section>
+      ))}
+      {!list.length && <p className="note">No models yet. Run a model script and it shows here.</p>}
     </div>
   );
 }
@@ -38,6 +57,13 @@ function Viewer({ f }) {
   const [hidden, setHidden] = useState(new Set());            // slots
   const [hiddenGroups, setHiddenGroups] = useState(new Set()); // group and part names
   const [explode, setExplode] = useState(false);              // gridfinity: lift stacked bins apart
+  // CAD
+  const [faces, setFaces] = useState([]);                     // highlighted face ids
+  const [edges, setEdges] = useState(params.get("edges") !== "0");
+  const [cut, setCut] = useState(null);                       // {axis, at 0..1}
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState(null);
+  const [root, setRoot] = useState(null);
   // model
   const [lod, setLod] = useState(params.get("lod") || "");
   const [nozzle, setNozzle] = useState(null);
@@ -63,6 +89,8 @@ function Viewer({ f }) {
   const shownFile = lod ? dir + (lods.find((l) => l.label === lod)?.file || "") : f;
   const stat = usePolled(`/api/stat?f=${q(shownFile)}`, 1000, {});
   const mtime = stat.mtime;
+  const info = useFetched(`/api/info?f=${q(f)}`, fStat.info, null);
+  useEffect(() => setFaces([]), [mtime]);   // face ids belong to one build
   const checks = useFetched(`/api/checks?f=${q(shownFile)}`, stat.checks, []);
   const swaps = useFetched(`/api/swaps?f=${q(shownFile)}`, stat.swaps, null);
   const supports = useFetched(`/api/overhangs?f=${q(shownFile)}`, stat.overhangs, null);
@@ -129,7 +157,7 @@ function Viewer({ f }) {
     const a = api.current;
     const ctr = box.getCenter(new THREE.Vector3());
     const r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.5);
-    camera(ctr.clone().addScaledVector(dir.clone().normalize(), (r / Math.tan((a.camera.fov * Math.PI) / 360)) * k), ctr);
+    camera(ctr.clone().addScaledVector(dir.clone().normalize(), (r / Math.tan((a.camera.fov * Math.PI) / 360)) * k / Math.min(a.camera.aspect, 1)), ctr);
   }, [camera]);
 
   const view = useCallback((name = "iso") => {
@@ -161,6 +189,7 @@ function Viewer({ f }) {
 
   const onLoaded = useCallback((root) => {
     rootRef.current = root;
+    setRoot(root);
     const slots = new Map(), groups = new Map();
     let tris = 0;
     root.traverse((o) => {
@@ -212,7 +241,7 @@ function Viewer({ f }) {
 
   useEffect(() => {
     const cycle = (v) => { const k = ["", ...Object.keys(palettes)]; return k[(k.indexOf(v) + 1) % k.length]; };
-    const keys = { c: setCommenting, t: setToon, r: setRuler, k: setOverlay, s: setBands };
+    const keys = { e: setEdges, c: setCommenting, t: setToon, r: setRuler, k: setOverlay, s: setBands };
     const onKey = (e) => {
       if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
       if (keys[e.key]) keys[e.key]((v) => !v);
@@ -223,6 +252,20 @@ function Viewer({ f }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, palettes]);
 
+  const rebuild = useCallback((values) => {
+    setBuilding(true);
+    setBuildError(null);
+    fetch(`/api/rebuild?f=${q(f)}`, { method: "POST", body: JSON.stringify(values) }).then((r) => r.json())
+      .then((j) => setBuildError(j.ok === false ? `Rebuild failed: ${j.log.split("\n").filter(Boolean).pop()}` : null))
+      .catch((e) => setBuildError(String(e))).finally(() => setBuilding(false));
+  }, [f]);
+
+  const pick = (p) => {
+    const face = p.face == null ? null : info?.cad?.faces[p.face];
+    setFaces(face ? [face.id] : []);
+    if (commenting) setDraft({ ...p, info: face });
+  };
+
   const addComment = (text) => {
     const a = api.current;
     const n = comments.reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
@@ -230,6 +273,7 @@ function Viewer({ f }) {
     change({ shot: shotWithPin(a.gl.domElement, draft.point.clone().project(a.camera), n), upsert: {
       id: Math.random().toString(36).slice(2, 9),
       text, part: draft.part, slot: draft.slot,
+      ...(draft.info && { face: draft.info, params: info.source?.params }),
       point: toModel(draft.point),
       three: draft.point.toArray().map((v) => Math.round(v * 1000) / 1000),
       normal: toModel(draft.normal),
@@ -267,11 +311,14 @@ function Viewer({ f }) {
               shadow-camera-left={-30} shadow-camera-right={30} shadow-camera-top={30} shadow-camera-bottom={-30} shadow-camera-far={120} />
             <Suspense fallback={null}>
               {url && <Bvh firstHitOnly><Model url={url} toon={toon} palette={palettes[palette]} hidden={hidden} hiddenGroups={hiddenGroups} lift={lift}
-                onHover={setHover} onLoaded={onLoaded} onPick={(p) => commenting && setDraft(p)} /></Bvh>}
+                onHover={setHover} onLoaded={onLoaded} onPick={pick} /></Bvh>}
             </Suspense>
             {pins.map((c) => <Pin key={c.id} c={c} active={active === c.id} onClick={() => flyTo(c)} />)}
             {draft && <Draft draft={draft} onSave={addComment} onCancel={() => setDraft(null)} />}
             <OrbitControls makeDefault enableDamping={false} />
+            <FaceHighlight root={root} faces={faces} />
+            {edges && info?.cad && <HardEdges root={root} />}
+            <SectionCut cut={cut} box={meta.box} />
             {overlay && check?.file && (
               <Suspense fallback={null}><Overlay url={`/model/${q(dir + check.file)}?v=${check.built}`} /></Suspense>
             )}
@@ -283,6 +330,7 @@ function Viewer({ f }) {
             <Rig api={api} />
           </Canvas>
           <div className="titlechip">
+            <a href="/" title="all models">‹ all</a>
             <b title={f}>{f.split("/").pop()}</b>
             {lod && <span className="badge">{lod}</span>}
             {overlay && check?.file && <span className="badge warn">check {check.nozzle} mm</span>}
@@ -308,6 +356,8 @@ function Viewer({ f }) {
           {flash && <div className="flash">{flash}</div>}
         </div>
         <aside>
+          {(info?.cad || info?.source) && <CadPanel info={info} picked={faces} setPicked={setFaces} rebuild={rebuild} building={building}
+            error={buildError} edges={edges} setEdges={setEdges} cut={cut} setCut={setCut} />}
           <ColorsPanel />
           <OutlinerPanel file={f.split("/").pop()} lods={lods} base={base} pickVersion={pickVersion} tris={fullTris} />
           <PrintPanel printer={printer} lod={lod}

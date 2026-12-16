@@ -14,7 +14,7 @@ bin's 7u line, so a bin stacked on top seats in the lip without touching them.
 
 Command line, one bin and its label:
 
-    python -m golem.gridfinity bin 2x2x7 --rows "M3x16,Nuts,Washers/M3x6,M3x8,M3x12" --out bins --name m3
+    golem gridfinity bin 2x2x7 --rows "M3x16,Nuts,Washers/M3x6,M3x8,M3x12" --out bins --name m3
 """
 import math
 import os
@@ -418,14 +418,14 @@ def preview(name, placed, out, plates=(), palette=None, hide=("baseplate",)):
 def _main(argv):
     import argparse
     from golem.part import emit
-    ap = argparse.ArgumentParser(prog="python -m golem.gridfinity")
+    ap = argparse.ArgumentParser(prog="golem gridfinity")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bin", help="compartment bin and its label")
     b.add_argument("size", help="LxWxH in grid units, L along X")
     b.add_argument("--rows", required=True, help="rows front to back split by '/', compartments by ','; label:weight sizes one")
     b.add_argument("--rail", default="auto", choices=["auto", "center", "back", "none"])
     b.add_argument("--name", required=True)
-    b.add_argument("--out", default="exports")
+    b.add_argument("--out", default="build")
     b.add_argument("--lite", action="store_true")
     a = ap.parse_args(argv)
     L, W, H = (int(x) for x in a.size.lower().split("x"))

@@ -6,11 +6,11 @@ In a model script (build123d or CadQuery):
     from golem.part import params, emit
     P = params(width=20.0, height=8.0, label="A")     # --param width=24 overrides, typed like the default
     shape = ...                                         # a build123d Shape/Part or a CadQuery Workplane
-    emit(shape, "clip", P)                              # writes to --out, else ./exports
+    emit(shape, "clip", P)                              # writes to --out, else build/ beside the script
 
 For a file another tool made (a Blender script, a project tool that takes names, not params):
 
-    python -m golem.part record <file.stl> --kind cadquery --source tools/make_bins.py \
+    golem record <file.stl> --kind cadquery --source tools/make_bins.py \
         --regen "{python} tools/make_bins.py {out} bin_1x2x7" [--param k=v ...] [--filament N]
 
 Manifest keys: manifest (schema version), name, kind (build123d | cadquery | blender | mesh),
@@ -49,18 +49,31 @@ def _argv_opts(argv):
     return out, ps
 
 
+_declared = {}
+
+
+def declared():
+    """(defaults, values) of the params() call this script made, for the viewer's Part panel."""
+    return _declared.get("defaults", {}), _declared.get("values", {})
+
+
 def params(**defaults):
-    """Defaults overridden by --param k=v on the command line. Unknown names are an error."""
+    """Defaults overridden by --param k=v, or by the GOLEM_PARAMS JSON for scripts whose interpreter
+    takes no arguments (FreeCAD). Unknown names are an error."""
     _, given = _argv_opts(sys.argv[1:])
+    given = {**{k: str(v) for k, v in json.loads(os.environ.get("GOLEM_PARAMS") or "{}").items()}, **given}
     unknown = set(given) - set(defaults)
     if unknown:
         sys.exit(f"unknown --param {sorted(unknown)}; known: {sorted(defaults)}")
-    return {k: (_typed(v, given[k]) if k in given else v) for k, v in defaults.items()}
+    values = {k: (_typed(v, given[k]) if k in given else v) for k, v in defaults.items()}
+    _declared.update(defaults=defaults, values=values)
+    return values
 
 
-def out_dir(default="exports"):
+def out_dir(default=None):
+    """--out, else build/ beside the script, so generated files never mix with written ones."""
     out, _ = _argv_opts(sys.argv[1:])
-    path = os.path.abspath(out or default)
+    path = os.path.abspath(out or default or os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "build"))
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -124,49 +137,68 @@ def write_manifest(stl, name, kind, source, ps, regen, filament=None, extra=None
     return path, m
 
 
-def review_glb(stl, name):
-    """<name>.glb beside an STL, so the part opens in the golem viewer for notes and print checks."""
-    import trimesh
+def review_glb(part, stl, name, source=None, features=None, tolerance=0.01, angular=0.1):
+    """<name>.glb and <name>.scene.json beside an STL: the part in the golem viewer, face by face."""
+    from golem.brep import face_mesh
     from golem.scene import Scene
 
+    mesh, faces = face_mesh(part, tolerance, angular, features)
+    stem = os.path.splitext(stl)[0]
     sc = Scene(name, {"part": "#c9ced3"}, unit="mm")
-    sc.add(f"part/{name}", trimesh.load(stl), "part")
+    sc.add(f"part/{name}", mesh, "part")
     sc.mm_per_unit = 1.0
-    path = os.path.splitext(stl)[0] + ".glb"
-    sc.export_glb(path)
-    sc.write_info(os.path.splitext(stl)[0] + ".scene.json")
-    return path
+    sc.source = source
+    stats = stl_stats(stl)
+    sc.cad = {"part": f"part/{name}", "faces": faces, "volume_mm3": stats["volume_mm3"],
+              "valid": bool(part.is_valid), "bad_edges": stats["bad_edges"],
+              "files": [os.path.basename(f) for f in (stl, stem + ".step") if os.path.exists(f)]}
+    sc.export_glb(stem + ".glb")
+    sc.write_info(stem + ".scene.json")
+    return stem + ".glb"
 
 
-def emit(shape, name, ps=None, out=None, step=True, filament=None, show=False, tolerance=0.01, angular=0.1):
-    """Export STL, the viewer's GLB (and STEP), write the manifest, print the numbers. Returns the manifest."""
+def emit(shape, name, ps=None, out=None, step=True, filament=None, tolerance=0.01, angular=0.1,
+         features=None, source=None, kind=None):
+    """Export STL, STEP, the viewer's GLB and the manifest, and print the numbers. Returns the manifest.
+
+    features names regions of the part so a note can say which one was clicked:
+    {"lip": lip_solid} or {"lip": (lip_solid, ["lip_h"])} with the params that shape it."""
     import build123d as bd
-    part, kind = to_build123d(shape)
+    part, shape_kind = to_build123d(shape)
     folder = os.path.abspath(out) if out else out_dir()
     os.makedirs(folder, exist_ok=True)
     stl = os.path.join(folder, name + ".stl")
     bd.export_stl(part, stl, tolerance=tolerance, angular_tolerance=angular)
     if step:
         bd.export_step(part, os.path.join(folder, name + ".step"))
-    glb = review_glb(stl, name)
     script = os.path.abspath(sys.argv[0])
     regen = ["{python}", script, "--out", "{out}", "{params}"]
-    _, m = write_manifest(stl, name, kind, script, ps or {}, regen, filament,
+    source = source or script_source(folder)
+    glb = review_glb(part, stl, name, source, features, tolerance, angular)
+    _, m = write_manifest(stl, name, kind or shape_kind, source["script"] if source else script,
+                          ps or {}, source["rebuild"] if source else regen, filament,
                           {"python": sys.executable, "valid": bool(part.is_valid)})
     s = m["stats"]
     print(f"{name}: valid={m['valid']} volume={s['volume_mm3']} mm3 size={s['size_mm']} -> {stl}")
-    print(f"  review: {glb}")
+    from golem.review import viewer_url
+    print(f"  review: {viewer_url(glb) or glb}")
     if s["bad_edges"]:
         print(f"WARNING {name}: {s['bad_edges']} non-manifold edges. Usually two cutters with coincident "
               "or tangent faces; build the cutter as one 2D profile and extrude it. Blender's bevel "
               "can crash on such a mesh, and slicers may repair it differently.")
-    if show:
-        try:
-            from ocp_viewer import show as _show
-            _show(part, names=[name])
-        except Exception as exc:  # a missing viewer must not block exports
-            print(f"viewer: skipped ({exc})")
     return m
+
+
+def script_source(out):
+    """What made this model and how to make it again, as the viewer and `golem rebuild` need it.
+    None when not run from a script."""
+    script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].endswith(".py") else None
+    if not script or os.path.dirname(script) == os.path.dirname(os.path.abspath(__file__)):
+        return None
+    defaults, values = declared()
+    return {"script": script, "cwd": os.getcwd(), "params": values, "defaults": defaults,
+            "rebuild": ["{python}", script, "--out", "{out}", "{params}"], "out": os.path.abspath(out),
+            "python": sys.executable}
 
 
 def expand_regen(m, out, ps=None):

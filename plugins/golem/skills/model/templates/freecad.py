@@ -1,5 +1,7 @@
 """Build <name>.FCStd: a parametric FreeCAD model driven by a Params spreadsheet.
 
+fp.save also writes STEP, STL and the golem viewer model.
+
 Run with FreeCAD's interpreter:
     /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd <this script>
 """
