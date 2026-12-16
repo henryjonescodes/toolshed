@@ -1,7 +1,7 @@
 """Small build123d helpers shared by model scripts: sections, stepped lofts, and finishing.
 
-finish() is the one call a model script ends with: it exports STEP and STL, prints validity,
-volume and bounding box, and shows the part in the OCP viewer when one is running.
+finish() is for scripts without params (golem.part.emit is the call for new ones): it exports STEP,
+STL and the viewer's GLB, prints validity, volume and bounding box.
 """
 
 from pathlib import Path
@@ -55,6 +55,8 @@ def finish(part, name, out_dir, step=True, stl=True, show=True):
         path = out_dir / f"{name}.stl"
         export_stl(part, path)
         print(f"wrote {path}")
+        from golem.part import review_glb
+        print(f"wrote {review_glb(str(path), name)}")
     report(part)
     if show:
         show_safely(part, name)

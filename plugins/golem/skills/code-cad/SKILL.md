@@ -1,6 +1,6 @@
 ---
 name: code-cad
-description: "Model functional 3D-printable parts as code: build123d Python scripts shown live in the standalone OCP viewer inside the desktop app's browser pane and exported as STEP and STL, plus parametric FreeCAD files (FCStd) whose features follow a Params spreadsheet so the person can edit dimensions in FreeCAD. Ships helper libraries for both, templates, and headless FreeCAD checkers for STEP round-trips and parameter edits. Not for organic or artistic mesh work (Blender) or for driving the slicer. Triggers on: '/code-cad', 'model a part', 'make a bin', 'build123d', 'cad script', 'show it in the viewer', 'open the cad viewer', 'export a step', 'make it printable', 'change the dimensions of the part', 'open it in freecad', 'make it editable in freecad', 'parametric freecad', 'port this to build123d'."
+description: "Model functional 3D-printable parts as code: build123d Python scripts reviewed in the golem viewer where the person pins notes, and exported as STEP and STL, plus parametric FreeCAD files (FCStd) whose features follow a Params spreadsheet so the person can edit dimensions in FreeCAD. Ships helper libraries for both, templates, and headless FreeCAD checkers for STEP round-trips and parameter edits. Not for organic or artistic mesh work (Blender) or for driving the slicer. Triggers on: '/code-cad', 'model a part', 'make a bin', 'build123d', 'cad script', 'show it in the viewer', 'open the viewer', 'check my notes', 'export a step', 'make it printable', 'change the dimensions of the part', 'open it in freecad', 'make it editable in freecad', 'parametric freecad', 'port this to build123d'."
 ---
 
 # Code CAD with build123d and FreeCAD
@@ -19,8 +19,7 @@ the setup below.
 Everything machine-side is in golem's home, `~/.golem` (or `$GOLEM_HOME`), which the golem skill
 installs and keeps current:
 
-- `venv/` with build123d, CadQuery and cq-gridfinity on one kernel, `ocp_viewer` (standalone
-  viewer) and `ocp_vscode` (editor extension side). Do not upgrade build123d on its own: 0.13
+- `venv/` with build123d, CadQuery and cq-gridfinity on one kernel. Do not upgrade build123d on its own: 0.13
   and later need a kernel CadQuery cannot load.
 - `lib/golem/`, the helper package, already on the venv's path: `golem.cadkit` (build123d
   helpers), `golem.part` (the part manifest: `params()` and `emit()`), `golem.meshcheck` and
@@ -38,28 +37,18 @@ Run build123d scripts with `~/.golem/venv/bin/python <script>` and FreeCAD scrip
 a chained command. FreeCAD's interpreter cannot import build123d and the venv cannot import
 FreeCAD, so a script is one or the other.
 
-## Start the viewer and show it
+## Show it and take notes
 
-1. Start it in the background, once per session:
-   `~/.golem/venv/bin/python -m ocp_viewer --port 3939`.
-   If the port is taken, a viewer is probably already running; open the page and check.
-2. Open `http://localhost:3939` in the built-in browser pane (preview_start with that url), then
-   bring the pane forward so the person sees it.
-3. After each script run, take a screenshot of the pane to confirm the change, rather than
-   describing the part from the code alone.
-
-The standalone viewer moved out of `ocp_vscode` into `ocp_viewer`. `python -m ocp_vscode` now
-only prints a pointer. Inside VS Code or Cursor with the OCP CAD Viewer extension, the import is
-`from ocp_vscode import show` instead of `ocp_viewer`.
-
-Stop only a viewer process this session started.
+The golem viewer is where the person looks at a part and pins notes on it. Start it, show the
+part and wait for notes the way the golem skill's review loop says. After each script run, take a
+screenshot of the viewer to confirm the change, rather than describing the part from the code.
 
 ## build123d scripts
 
 Start from `templates/part_template.py`. Every dimension is a named constant at the top, in
-millimetres. `build()` returns the part and the script ends with `finish(part, name, exports_dir)`
-from `golem.cadkit`, which exports STEP and STL, prints validity, volume and bounding box, and shows
-the part if a viewer is running.
+millimetres, passed through `params()`. `build()` returns the part and the script ends with
+`emit(part, name, params)` from `golem.part`, which exports STEP, STL, the viewer GLB and the part
+manifest, and prints validity, volume and bounding box.
 
 `golem.cadkit` also has `rounded_section(z, w, d, r)` and `stepped_loft(profile)` for stepped,
 rounded profiles such as a gridfinity base. Add a helper to the golem skill's `kit/golem/cadkit.py` when a shape repeats across
@@ -128,9 +117,6 @@ What holds up and what does not, from testing a gridfinity bin:
   millimetre leaves it floating, which the slicer flags as a floating cantilever.
 - Text smaller than about 4 mm in a regular weight can slice to nothing. Use a heavy face
   (Arial Black, Verdana Bold) and check the slicer's grams for that part.
-- End a script with the `emit(part, name, params)` from `golem.part` rather than a bare export: it
-  writes the `.cad.json` part manifest beside the STL, so the part opens in Blender with its
-  params and can be rebuilt from there.
 - Gridfinity bins with cq-gridfinity, including lighter bins: `references/gridfinity.md`.
 - Slicer work (plates, filaments, slicing) is a separate job. Hand over the exported file path.
 

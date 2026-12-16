@@ -10,7 +10,7 @@ Read by every golem skill. `setup.sh` writes it once and never overwrites it.
 - Bambu Studio: `@STUDIO@`
 - Studio template project for exports: `<a .3mf saved for the printer, with its filaments>`
 - Folders never written by a rebuild or test: `<deliverable folders, such as prints, build, out>`
-- Viewer port: `3939`
+- Viewer port: `3940`
 - Printer: `<printer model, for print checks and slicing>`
 - Nozzles: `0.4` (diameters in mm, space separated; the print check runs one overlay per nozzle)
 - Layer: `0.2` (the usual layer height in mm, for the print check)

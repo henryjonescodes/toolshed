@@ -14,7 +14,7 @@ Why each piece is the way it is: `references/design.md`.
 | The request | Stage | Skill |
 |---|---|---|
 | A precise functional part: fits, holes, threads, a bracket | Model in build123d | code CAD |
-| A gridfinity bin, insert or baseplate | cq-gridfinity in the same venv, extra features in build123d | code CAD (its gridfinity reference) |
+| A gridfinity bin, insert or baseplate | `golem.gridfinity` on cq-gridfinity: compartment bins with Cullenect label sockets, labels on gflabel's Cullenect body, trays, edited baseplates | code CAD (its gridfinity reference) |
 | A stylized scene in a few filament colors: a house, a diorama, a figure built from simple forms | The scene kit (`golem.scene`), reviewed in the golem viewer | this skill, below |
 | A look: text, art, sculpted shapes, a badge | Model in Blender, or a Blender Python script | Blender round trip |
 | Review a part, change it by hand, set plates and colors | Open in Blender, edit, export | Blender round trip |
@@ -23,6 +23,29 @@ Why each piece is the way it is: `references/design.md`.
 
 A job usually runs the whole row: model, manifest, Blender for review, export, slice, report.
 The person presses Print.
+
+## Review loop: how the person and the agent work on a model
+
+Every model the person should look at goes through the golem viewer. It is the one place their
+feedback comes from: they pin notes on the model and press **Send to agent**.
+
+1. Build the model. `emit()`, `finish()` and the scene kit all write a `.glb` in the models folder.
+2. Show it (the viewer section below says how to start it) at `?f=<path from the models folder>`.
+3. Start this in the background, so sending the notes wakes the session:
+
+   ```bash
+   ~/.golem/venv/bin/python -m golem review wait <model.glb or project folder>
+   ```
+
+4. When it returns, read each note and open its screenshot: it shows what the person saw, with
+   the pin on it. `point` is in the script's Z-up coordinates and `part` names the part.
+5. Make the changes, rebuild (the viewer reloads by itself), then answer every note with
+   `python -m golem review reply <model.glb> <n> "what changed"`. The person resolves notes; never
+   resolve or edit them for the person.
+6. Start the wait again. `review list` shows open notes without waiting, which is the first thing
+   to run when picking up a model from an earlier session.
+
+`python -m golem` lists the other commands.
 
 ## Scene kit and the review viewer
 
@@ -123,10 +146,9 @@ reloads a GLB whenever it changes. Start it through the desktop app's preview wi
 entry that runs `npm --prefix ~/.golem/viewer run dev` with `GOLEM_MODELS` set to the models
 folder, port 3940, and open `http://localhost:3940/?f=<path from the models folder>`.
 
-- Clicking the model pins a numbered comment to that point. Comments are saved in
-  `<name>.comments.json` beside the GLB with the part name, its slot and the point in the
-  script's own Z-up coordinates, so read that file at the start of each round and act on the
-  open ones. Write a `reply` field on a comment to answer it in the viewer; the person resolves it.
+- Clicking the model pins a numbered note to that point. Notes are saved in
+  `<name>.comments.json` beside the GLB, with a screenshot of each under `_out/notes/`. Work them
+  through `golem review`, not by editing the file.
 - The ruler (key `r`) draws the bounding box with its sizes in the model unit, and in mm when the
   scene has a physical scale. The 3D printing panel shows the printer from golem's config, the
   printed size, the detail versions, the can't-print overlay (key `k`) and the swap bands (key

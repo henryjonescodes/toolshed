@@ -43,3 +43,40 @@ A label strip that sits in a pocket on the bin prints faster as its own plate: b
 color, raised text in another, and the bin itself one color with no swaps. Two rows of labels
 fit one strip with each line offset from the center. Small text in a regular weight can slice
 to nothing; a heavy face at 4.5 mm or more prints.
+
+## golem.gridfinity
+
+The helpers in golem's kit, on top of cq-gridfinity. Each returns a CadQuery workplane.
+
+- `compartment_bin(L, W, H, rows, rail, tag)`: rows run front to back, each a list of names or
+  `(name, weight)` pairs that size the compartments. `rail="center"` puts a 14 mm label rail
+  between two rows (45 degree sides, no supports), `rail="back"` a ledge on the back wall over one
+  row. Rails stop 2 mm under the 7u line: a stacked bin's feet reach down to that line, so a
+  rail any higher keeps the bin above from seating.
+- The rail carries a Cullenect v2 label socket, cut the way Gridfinity Extended cuts it: a
+  rounded pocket 11.3 mm tall and 1.5 mm deep, the bin's grid length minus 5.7 mm long, with a
+  0.2 mm rib along each long edge that snaps into the label's side groove. Any Cullenect label
+  fits, and the labels made here fit any Cullenect bin.
+- `label_strip(bin)`: one two-color label per bin, returned as build123d `(base, text)`. The
+  body is gflabel's own Cullenect v2 geometry (11 mm tall, 1.2 mm thick, the grid length minus
+  6 mm long), so the fit comes from the reference design rather than from here. The art is
+  inlaid 0.4 mm in the face: the bin's `tag` knocked out of a dark tab, rules on the compartment
+  walls, and each cell's value large, with `#nut` and `#washer` drawn as icons. Print face up,
+  base in one filament and text in the other.
+- `preview(name, placed, out, plates)`: a GLB for the viewer with bins, seated labels and
+  baseplates, plus part roles in the scene extras. The viewer's 3D printing panel reads them into
+  a Gridfinity section: show or hide baseplates, bins and labels, and lift stacked bins apart.
+  Baseplates start hidden, since they are usually already in the drawer.
+- Pulled in from a drawer project: `light_bin`, `stack_tray`, `split_tray`, `handle_bin`,
+  `tailed_baseplate`, `back_lip`, `corner_bar`, `flush_height`.
+- Command line: `python -m golem.gridfinity bin 2x2x7 --rows "16,#nut,#washer/6,8,12" --name m3`.
+
+gflabel (pinned in golem's requirements) also makes complete Cullenect, Pred and Modern labels
+from the command line, with nut, washer, bolt and magnet symbols, when its own text style is
+wanted: `gflabel cullenect -w 2 --style embedded "{nut}M3"`.
+
+Slice the labels with `wall_generator=arachne` and `initial_layer_line_width=0.42`, or thin
+strokes print as dots.
+
+Another gridfinity library, microfinity on PyPI, is a fork of cq-gridfinity. It is not pinned
+here, since its CadQuery pin may not match the shared OCP kernel.

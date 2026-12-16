@@ -20,8 +20,29 @@ export function ColorsPanel() {
   );
 }
 
+// Group visibility, shared by the outliner and any shortcut onto it (the Gridfinity section).
+// A group is off when its own key is hidden or every one of its parts is.
+const groupOff = (hiddenGroups, g, parts) => hiddenGroups.has(g) || parts.every((p) => hiddenGroups.has(p.name));
+function toggleGroup(hiddenGroups, setHiddenGroups, g, parts) {
+  const next = new Set(hiddenGroups);
+  if (groupOff(hiddenGroups, g, parts)) { next.delete(g); parts.forEach((p) => next.delete(p.name)); } else next.add(g);
+  setHiddenGroups(next);
+}
+
+// A gridfinity group's size: grid cells and height units, and how far up it is stacked.
+function gfTag(gf, g) {
+  if (!gf) return null;
+  const b = gf.bins.find((x) => x.name === g);
+  if (b) {
+    const [L, W, H] = b.size.split("x");
+    return <span className="tag" title={`${b.compartments} compartments, ${b.height_mm} mm tall`}>{`${L}x${W} · ${H}u${b.z_u ? ` +${b.z_u}u` : ""}`}</span>;
+  }
+  const plate = Object.entries(gf.roles).find(([p, r]) => r === "baseplate" && p.startsWith(g + "/"));
+  return plate && <span className="tag">{`${plate[0].split("_").pop()} plate`}</span>;
+}
+
 export function OutlinerPanel({ file, lods, base, pickVersion, tris }) {
-  const { groups, hidden, hiddenGroups, setHiddenGroups, hover, colorOf, levels, mix, setMix } = useViewer();
+  const { groups, hidden, hiddenGroups, setHiddenGroups, hover, colorOf, levels, mix, setMix, gridfinity } = useViewer();
   const level = (key) => mix[key] ?? mix[key.split("/")[0]] ?? base;
   const tag = (key) => levels.length > 1 && <Level value={level(key)} own={key in mix} levels={levels} onChange={(v) => setMix(key, v)} />;
   const [open, setOpen] = useState(new Set());
@@ -34,11 +55,11 @@ export function OutlinerPanel({ file, lods, base, pickVersion, tris }) {
         tools={<span className="muted">{groups.length} groups</span>}>
       <Rows>
         {groups.map(([g, parts]) => {
-          const off = hiddenGroups.has(g);
+          const off = groupOff(hiddenGroups, g, parts);
           return (
             <div key={g} className="group">
-              <Row lead={<><Eye on={!off} onClick={() => flip(setHiddenGroups, hiddenGroups, g)} /><Caret open={open.has(g)} /></>}
-                name={g} tag={tag(g)} counts={[[parts.length]]} dim={off} hot={hover?.split("/")[0] === g} onClick={() => flip(setOpen, open, g)} />
+              <Row lead={<><Eye on={!off} onClick={() => toggleGroup(hiddenGroups, setHiddenGroups, g, parts)} /><Caret open={open.has(g)} /></>}
+                name={g} tag={<>{gfTag(gridfinity, g)}{tag(g)}</>} counts={[[parts.length]]} dim={off} hot={hover?.split("/")[0] === g} onClick={() => flip(setOpen, open, g)} />
               {open.has(g) && parts.map((p) => (
                 <Row key={p.name} depth={1} lead={<Eye on={!hiddenGroups.has(p.name)} onClick={() => flip(setHiddenGroups, hiddenGroups, p.name)} />}
                   swatch={colorOf(p.slot)} name={p.name.slice(g.length + 1)} mono tag={tag(p.name)}
@@ -162,8 +183,37 @@ function Swaps({ swaps, one, setOne, bands, setBands, counts }) {
   );
 }
 
-export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, overlay, setOverlay, supports, supOverlay, setSupOverlay, swaps, oneNozzle, setOneNozzle, bands, setBands, swapCounts }) {
-  const { meta, size } = useViewer();
+const ROLES = [["baseplate", "Baseplates"], ["bin", "Bins"], ["label", "Labels"]];
+
+// Gridfinity scenes: show or hide parts by role, lift stacked bins apart, and list each bin's size.
+function Gridfinity({ gf, explode, setExplode }) {
+  const { hiddenGroups, setHiddenGroups } = useViewer();
+  const partsOf = (role) => Object.entries(gf.roles).filter(([, r]) => r === role).map(([p]) => p);
+  const shown = (role) => partsOf(role).some((p) => !hiddenGroups.has(p) && !hiddenGroups.has(p.split("/")[0]));
+  const toggle = (role) => {
+    const ps = partsOf(role), on = shown(role), next = new Set(hiddenGroups);
+    ps.forEach((p) => {
+      if (on) next.add(p);
+      else { next.delete(p); next.delete(p.split("/")[0]); }   // showing a role shows its parts' groups too
+    });
+    setHiddenGroups(next);
+  };
+  const stacked = gf.bins.some((b) => b.z_u > 0);
+  return (
+    <Section title="Gridfinity" info="Shortcuts onto the outliner's visibility: show or hide every part of a role. Sizes show as tags on the outliner's groups. A baseplate that is already printed starts hidden."
+      summary={`${gf.bins.length} bins${stacked ? ", stacked" : ""}`}
+      tools={stacked && <Seg title="lift stacked bins apart" value={explode} onChange={setExplode} options={[[false, "stacked"], [true, "exploded"]]} />}>
+      <Rows>
+        {ROLES.filter(([r]) => partsOf(r).length).map(([r, label]) => (
+          <Row key={r} lead={<Eye on={shown(r)} onClick={() => toggle(r)} />} name={label} counts={[[new Set(partsOf(r).map((p) => p.split("/")[0])).size]]} dim={!shown(r)} />
+        ))}
+      </Rows>
+    </Section>
+  );
+}
+
+export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, overlay, setOverlay, supports, supOverlay, setSupOverlay, swaps, oneNozzle, setOneNozzle, bands, setBands, swapCounts, explode, setExplode }) {
+  const { meta, size, gridfinity } = useViewer();
   const k = meta.mmPerUnit;
   return (
     <Panel id="print" title="3D printing" extra={printer.printer && <span className="muted">{printer.printer}</span>}>
@@ -174,6 +224,7 @@ export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, o
           ["height", `${fmt(size[2] * k)} mm`],
         ]} />
       ) : <Note>No physical scale. Pass mm_per_unit to finish() to size a print.</Note>}
+      {gridfinity && <Gridfinity gf={gridfinity} explode={explode} setExplode={setExplode} />}
       {checking === true && <Loading text={`Checking ${lod || "full"}…`} />}
       {typeof checking === "string" && <Note>{checking}</Note>}
       {check && <Printability checks={checks} check={check} setNozzle={setNozzle} overlay={overlay} setOverlay={setOverlay} />}
@@ -183,14 +234,30 @@ export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, o
   );
 }
 
-export function ReviewPanel({ comments, save, active, flyTo }) {
+function Followup({ onSend }) {
+  const [text, setText] = useState("");
+  return (
+    <input className="followup-box" value={text} placeholder="Answer (Enter)" onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) { onSend(text.trim()); setText(""); } }} />
+  );
+}
+
+export function ReviewPanel({ comments, change, send, review, active, flyTo }) {
   const { meta } = useViewer();
   const [showDone, setShowDone] = useState(false);
   const shown = comments.filter((c) => showDone || c.status !== "resolved");
-  const setStatus = (c) => save(comments.map((x) => x.id === c.id ? { ...x, status: x.status === "resolved" ? "open" : "resolved" } : x));
+  const setStatus = (c) => change({ upsert: { ...c, status: c.status === "resolved" ? "open" : "resolved" } });
+  const say = (c, text) => change({ upsert: { ...c, status: "open", thread: [...(c.thread || []), { by: "person", text, at: new Date().toISOString() }] } });
+  const unsent = review.sent > (review.seen || "");
   return (
     <Panel id="review" title={`Review · ${comments.filter((c) => c.status !== "resolved").length} open`}
       extra={<label className="muted"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> resolved</label>}>
+      <div className="send">
+        <button onClick={(e) => { e.stopPropagation(); send(); }}>Send to agent</button>
+        <span className="muted">{unsent ? (review.listening ? "sending..." : "sent, waiting for an agent")
+          : review.listening ? "agent is listening" : "no agent listening"}</span>
+      </div>
       {shown.length === 0 && <Note>Turn on pin notes (c) and click the model to pin a note to that spot.</Note>}
       {shown.map((c) => (
         <div key={c.id} className={`comment ${active === c.id ? "active" : ""} ${c.status}`} onClick={() => flyTo(c)}>
@@ -199,10 +266,12 @@ export function ReviewPanel({ comments, save, active, flyTo }) {
             <span className="mono">{c.part}</span>
             <span className="spacer" />
             <button className="ghost small" onClick={(e) => { e.stopPropagation(); setStatus(c); }}>{c.status === "resolved" ? "reopen" : "resolve"}</button>
-            <button className="ghost small" onClick={(e) => { e.stopPropagation(); save(comments.filter((x) => x.id !== c.id)); }}>x</button>
+            <button className="ghost small" onClick={(e) => { e.stopPropagation(); change({ delete: c.id }); }}>x</button>
           </div>
           <p>{c.text}</p>
           {c.reply && <p className="reply">{c.reply}</p>}
+          {(c.thread || []).map((t) => <p key={t.by + t.at} className={t.by === "agent" ? "reply" : "followup"}>{t.text}</p>)}
+          {(c.reply || c.thread?.length > 0) && c.status !== "resolved" && <Followup onSend={(text) => say(c, text)} />}
           <div className="muted">at {c.point.join(", ")} {meta.unit}</div>
         </div>
       ))}

@@ -20,7 +20,7 @@ export const partName = (o) => {
   return n.includes("/") || !g || g === "Scene" ? n : `${g}/${n}`;
 };
 
-export function Model({ url, toon, palette, hidden, hiddenGroups, onPick, onHover, onLoaded }) {
+export function Model({ url, toon, palette, hidden, hiddenGroups, lift, onPick, onHover, onLoaded }) {
   const { scene } = useGLTF(url);
   const invalidate = useThree((s) => s.invalidate);
   const root = useMemo(() => {
@@ -44,9 +44,11 @@ export function Model({ url, toon, palette, hidden, hiddenGroups, onPick, onHove
       o.material = toon ? o.userData.toon : o.userData.std;
       const pn = partName(o);
       o.visible = !hidden.has(o.userData.std.name) && !hiddenGroups.has(pn.split("/")[0]) && !hiddenGroups.has(pn);
+      o.userData.y0 ??= o.position.y;
+      o.position.y = o.userData.y0 + (lift?.[pn] || 0);   // the model is Y-up in three
     });
     invalidate();   // the canvas draws on demand
-  }, [root, toon, palette, hidden, hiddenGroups, invalidate]);
+  }, [root, toon, palette, hidden, hiddenGroups, lift, invalidate]);
 
   useEffect(() => onLoaded(root), [root, onLoaded]);
 
@@ -129,6 +131,30 @@ export function SwapBands({ swaps, counts, box }) {
       <meshBasicMaterial color={swapTone(r.c)} transparent opacity={0.28} depthWrite={false} />
     </mesh>
   ));
+}
+
+// The view as the person saw it, with the note's pin drawn on: pins are HTML, so the canvas lacks them.
+export function shotWithPin(canvas, ndc, n) {
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const g = out.getContext("2d");
+  g.drawImage(canvas, 0, 0);
+  const r = Math.max(out.width, out.height) / 80;
+  const x = ((ndc.x + 1) / 2) * out.width, y = ((1 - ndc.y) / 2) * out.height;
+  g.fillStyle = "#e2702f";
+  g.strokeStyle = "white";
+  g.lineWidth = r / 5;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+  g.stroke();
+  g.fillStyle = "white";
+  g.font = `bold ${r * 1.2}px sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(String(n), x, y);
+  return out.toDataURL("image/png");
 }
 
 export function Pin({ c, active, onClick }) {

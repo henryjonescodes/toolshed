@@ -113,3 +113,6 @@ aside { width: 290px; border-left: 1px solid #cfd6db; background: var(--fill); o
 .draft-part { font: 11px ui-monospace, monospace; color: var(--ink-2); margin-bottom: 4px; }
 .picker { padding: 24px; display: flex; flex-direction: column; gap: 6px; }
 .picker a { color: var(--accent); font-family: ui-monospace, monospace; }
+.send { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.followup { margin: 2px 0; }
+.followup-box { width: 100%; box-sizing: border-box; font: inherit; font-size: 11px; padding: 2px 5px; border: 1px solid #c9d1d7; border-radius: 4px; }

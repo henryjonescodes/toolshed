@@ -21,6 +21,16 @@ LIB="$HOME_DIR/lib"
 PINS="$KIT/requirements.txt"
 CONFIG="$HOME_DIR/config.md"
 
+version_of() { sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1" 2>/dev/null; }
+
+# a session on an older plugin copy must not replace newer helpers or viewer
+installed_is_newer() {
+  have="$(version_of "$LIB/golem/__init__.py")"
+  mine="$(version_of "$KIT/golem/__init__.py")"
+  [ -n "$have" ] && [ "$have" != "$mine" ] &&
+    [ "$(printf '%s\n%s\n' "$have" "$mine" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "$have" ]
+}
+
 sync_viewer() {
   mkdir -p "$HOME_DIR/viewer"
   if ! diff -rq -x node_modules "$KIT/viewer" "$HOME_DIR/viewer" >/dev/null 2>&1; then
@@ -46,7 +56,9 @@ if [ "$MODE" = "--quick" ]; then
   elif ! cmp -s "$PINS" "$HOME_DIR/requirements.txt"; then
     echo "golem: package pins changed in this plugin version. Run: sh \"$KIT/setup.sh\""
   fi
-  if [ -d "$HOME_DIR" ]; then
+  if [ -d "$HOME_DIR" ] && installed_is_newer; then
+    echo "golem: this session's plugin is older than the installed helpers; left them alone"
+  elif [ -d "$HOME_DIR" ]; then
     sync_lib
     VIEWER_DEPS=
     sync_viewer

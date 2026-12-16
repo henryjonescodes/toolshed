@@ -3,7 +3,7 @@ import { Canvas } from "@react-three/fiber";
 import { Bvh, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { ColorsPanel, OutlinerPanel, PrintPanel, ReviewPanel } from "./panels.jsx";
-import { Draft, Model, Overlay, Pin, Rig, Ruler, SwapBands, VIEWS, fromModel, partName, toModel } from "./stage.jsx";
+import { Draft, Model, Overlay, Pin, Rig, Ruler, SwapBands, VIEWS, fromModel, partName, shotWithPin, toModel } from "./stage.jsx";
 import { Toggle, ViewerContext, fmt, useFetched, usePolled } from "./ui.jsx";
 
 const params = new URLSearchParams(location.search);
@@ -37,6 +37,7 @@ function Viewer({ f }) {
   const [palette, setPalette] = useState(params.get("palette") || "");
   const [hidden, setHidden] = useState(new Set());            // slots
   const [hiddenGroups, setHiddenGroups] = useState(new Set()); // group and part names
+  const [explode, setExplode] = useState(false);              // gridfinity: lift stacked bins apart
   // model
   const [lod, setLod] = useState(params.get("lod") || "");
   const [nozzle, setNozzle] = useState(null);
@@ -81,7 +82,9 @@ function Viewer({ f }) {
     return () => { alive = false; };
   }, [shownFile, mtime, meta.mmPerUnit]);
 
-  useEffect(() => { fetch(`/api/comments?f=${q(f)}`).then((r) => r.json()).then(setComments); }, [f]);
+  // refetched whenever the file changes, so the agent's replies appear without a reload
+  useEffect(() => { fetch(`/api/comments?f=${q(f)}`).then((r) => r.json()).then(setComments); }, [f, fStat.comments]);
+  const review = usePolled(`/api/review?f=${q(f)}`, 2000, {});
   useEffect(() => { fetch(`/api/lodmix?f=${q(f)}`).then((r) => r.json()).then(setMixState).catch(() => {}); }, [f]);
   const levels = useMemo(() => ["", ...lods.map((l) => l.label).filter((l) => l !== "mix")], [lods]);
   // The version is the base level ("*"); a part or group set apart from it makes the composed "mix".
@@ -109,10 +112,9 @@ function Viewer({ f }) {
   const pickVersion = useCallback((label) => {
     if (Object.keys(mix).length) postMix({}, () => setLod(label)); else setLod(label);
   }, [mix, postMix]);
-  const save = useCallback((list) => {
-    setComments(list);
-    fetch(`/api/comments?f=${q(f)}`, { method: "POST", body: JSON.stringify(list) });
-  }, [f]);
+  const change = useCallback((op) => fetch(`/api/comments?f=${q(f)}`, { method: "POST", body: JSON.stringify(op) })
+    .then((r) => r.json()).then(setComments), [f]);
+  const send = useCallback(() => fetch(`/api/review?f=${q(f)}`, { method: "POST" }), [f]);
 
   const camera = useCallback((eye, target) => {
     const a = api.current;
@@ -145,7 +147,7 @@ function Viewer({ f }) {
     const a = api.current, root = rootRef.current;
     if (!a || !root) return;
     const box = new THREE.Box3();
-    root.traverse((o) => { if (o.isMesh && partName(o) === name) box.expandByObject(o); });
+    root.traverse((o) => { if (o.isMesh && (partName(o) === name || partName(o).startsWith(name + "/"))) box.expandByObject(o); });   // a part or a group
     if (box.isEmpty()) return;
     fit(box, a.camera.position.clone().sub(a.controls?.target || box.getCenter(new THREE.Vector3())), 1.4);
     setPicked(name);
@@ -173,7 +175,13 @@ function Viewer({ f }) {
       tris, slots: [...slots.entries()], groups: [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])),
       palettes: u.palettes || (u.filaments ? { print: u.filaments } : {}),
       meta: { unit: u.unit || "units", mmPerUnit: u.mm_per_unit || null, box: new THREE.Box3().setFromObject(root) },
+      gridfinity: u.gridfinity || null,
     });
+    // roles a gridfinity scene starts hidden (a baseplate already in the drawer), once per file
+    if (u.gridfinity?.hide?.length && !fitted.current) {
+      const off = Object.entries(u.gridfinity.roles).filter(([, r]) => u.gridfinity.hide.includes(r)).map(([p]) => p);
+      setHiddenGroups((h) => new Set([...h, ...off]));
+    }
   }, []);
 
   useEffect(() => {
@@ -217,19 +225,27 @@ function Viewer({ f }) {
 
   const addComment = (text) => {
     const a = api.current;
-    save([...comments, {
+    const n = comments.reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
+    a.gl.render(a.scene, a.camera);
+    change({ shot: shotWithPin(a.gl.domElement, draft.point.clone().project(a.camera), n), upsert: {
       id: Math.random().toString(36).slice(2, 9),
-      n: comments.reduce((m, x) => Math.max(m, x.n || 0), 0) + 1,
       text, part: draft.part, slot: draft.slot,
       point: toModel(draft.point),
       three: draft.point.toArray().map((v) => Math.round(v * 1000) / 1000),
       normal: toModel(draft.normal),
       camera: { position: a.camera.position.toArray(), target: a.controls.target.toArray() },
       status: "open", created: new Date().toISOString(), model_built: mtime ? new Date(mtime).toISOString() : null,
-    }]);
+    } });
     setDraft(null);
   };
 
+  // exploded view: each stacked bin rises by its stack level times a gap, in model units
+  const lift = useMemo(() => {
+    const g = scene.gridfinity;
+    if (!explode || !g) return null;
+    const level = Object.fromEntries(g.bins.map((b) => [b.name, b.z_u > 0 ? 1 : 0]));
+    return Object.fromEntries(Object.keys(g.roles).map((p) => [p, (level[p.split("/")[0]] || 0) * 40]));
+  }, [explode, scene.gridfinity]);
   const size = useMemo(() => { if (!meta.box) return null; const v = meta.box.getSize(new THREE.Vector3()); return [v.x, v.z, v.y]; }, [meta.box]);
   const colorOf = useCallback((slot) => palettes[palette]?.[slot]?.color || scene.slots.find(([s]) => s === slot)?.[1], [palettes, palette, scene.slots]);
   const ctx = useMemo(() => ({
@@ -250,7 +266,7 @@ function Viewer({ f }) {
             <directionalLight position={[25, 40, 18]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0005}
               shadow-camera-left={-30} shadow-camera-right={30} shadow-camera-top={30} shadow-camera-bottom={-30} shadow-camera-far={120} />
             <Suspense fallback={null}>
-              {url && <Bvh firstHitOnly><Model url={url} toon={toon} palette={palettes[palette]} hidden={hidden} hiddenGroups={hiddenGroups}
+              {url && <Bvh firstHitOnly><Model url={url} toon={toon} palette={palettes[palette]} hidden={hidden} hiddenGroups={hiddenGroups} lift={lift}
                 onHover={setHover} onLoaded={onLoaded} onPick={(p) => commenting && setDraft(p)} /></Bvh>}
             </Suspense>
             {pins.map((c) => <Pin key={c.id} c={c} active={active === c.id} onClick={() => flyTo(c)} />)}
@@ -297,8 +313,9 @@ function Viewer({ f }) {
           <PrintPanel printer={printer} lod={lod}
             checking={checking} checks={checks} check={check} setNozzle={setNozzle} overlay={overlay} setOverlay={setOverlay}
             supports={supports} supOverlay={supOverlay} setSupOverlay={setSupOverlay}
-            swaps={swaps} oneNozzle={one} setOneNozzle={setOneNozzle} bands={bands} setBands={setBands} swapCounts={swapCounts} />
-          <ReviewPanel comments={comments} save={save} active={active} flyTo={flyTo} />
+            swaps={swaps} oneNozzle={one} setOneNozzle={setOneNozzle} bands={bands} setBands={setBands} swapCounts={swapCounts}
+            explode={explode} setExplode={setExplode} />
+          <ReviewPanel comments={comments} change={change} send={send} review={review} active={active} flyTo={flyTo} />
         </aside>
       </div>
     </ViewerContext.Provider>

@@ -3,7 +3,9 @@
 //   GET  /api/stat?f=<rel>            mtimes of a model and its sidecars (lods, checks, swaps, overhangs), polled for live reload
 //   GET  /model/<rel>                 the file itself
 //   GET  /api/comments?f=<rel>        <name>.comments.json beside the model, or []
-//   POST /api/comments?f=<rel>        replace that file with the posted list
+//   POST /api/comments?f=<rel>        {upsert: note, shot: PNG data URL} or {delete: id}, merged into that file
+//   GET  /api/review?f=<rel>          {listening, sent, seen}: is an agent waiting, and has it taken the last send
+//   POST /api/review?f=<rel>          send the notes to the waiting agent (golem.review)
 //   GET  /api/lods?f=<rel>            <stem>.lods.json beside the model (its LoD variants), or []
 //   GET  /api/checks?f=<rel>          <file>.checks.json for that exact file (each detail version has its own) (golem.printcheck overlays per nozzle), or []
 //   GET  /api/swaps?f=<rel>           <file>.swaps.json (golem.swaps color changes by layer), or null
@@ -64,6 +66,46 @@ const once = (key, job) => {
 
 const commentsPath = (glb) => glb.replace(/\.glb$/, ".comments.json");
 
+const readJson = (p, fallback) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : fallback);
+
+// write then rename, so the agent never reads half a file
+function writeJson(p, data) {
+  fs.writeFileSync(p + ".tmp", JSON.stringify(data, null, 1) + "\n");
+  fs.renameSync(p + ".tmp", p);
+}
+
+const reviewPath = (glb) => glb.replace(/\.glb$/, ".review.json");
+
+function listening() {
+  const p = path.join(ROOT, ".golem-listening");
+  return fs.existsSync(p) && Date.now() - fs.statSync(p).mtimeMs < 5000;
+}
+
+// Merge one note into the file rather than replacing it: the agent writes replies there too.
+function changeComments(glb, { upsert, delete: gone, shot }) {
+  const p = commentsPath(glb);
+  let list = readJson(p, []);
+  if (gone) list = list.filter((c) => c.id !== gone);
+  if (upsert) {
+    const old = list.find((c) => c.id === upsert.id);
+    const note = { ...upsert, n: old?.n ?? list.reduce((m, c) => Math.max(m, c.n || 0), 0) + 1 };
+    if (old?.thread || upsert.thread) {
+      const seen = new Map([...(old?.thread || []), ...(upsert.thread || [])].map((t) => [t.by + t.at, t]));
+      note.thread = [...seen.values()].sort((a, b) => a.at.localeCompare(b.at));
+    }
+    if (shot) {
+      const dir = path.join(path.dirname(glb), "_out", "notes");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = `${path.basename(glb, ".glb")}-${note.id.replace(/\W/g, "")}.png`;
+      fs.writeFileSync(path.join(dir, file), Buffer.from(shot.replace(/^data:image\/png;base64,/, ""), "base64"));
+      note.shot = `_out/notes/${file}`;
+    }
+    list = old ? list.map((c) => (c.id === note.id ? note : c)) : [...list, note];
+  }
+  writeJson(p, list);
+  return list;
+}
+
 function body(req) {
   return new Promise((res) => {
     let b = "";
@@ -89,7 +131,7 @@ function api() {
             // the model's mtime and its sidecars', so the page refetches a file only when it changed
             const g = safe(url.searchParams.get("f")), t = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
             return send(200, {
-              mtime: t(g), lods: t(sidecar(g, ".lods.json")),
+              mtime: t(g), comments: t(commentsPath(g)), lods: t(sidecar(g, ".lods.json")),
               checks: t(g.replace(/\.glb$/, ".checks.json")), swaps: t(g.replace(/\.glb$/, ".swaps.json")),
               overhangs: t(g.replace(/\.glb$/, ".overhangs.json")),
             });
@@ -102,10 +144,15 @@ function api() {
           if (url.pathname === "/api/comments") {
             const p = commentsPath(safe(url.searchParams.get("f")));
             if (req.method === "POST") {
-              fs.writeFileSync(p, JSON.stringify(JSON.parse(await body(req)), null, 1) + "\n");
-              return send(200, { ok: true, path: p });
+              const change = JSON.parse(await body(req));
+              return send(200, changeComments(safe(url.searchParams.get("f")), change));
             }
-            return send(200, fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : []);
+            return send(200, readJson(p, []));
+          }
+          if (url.pathname === "/api/review") {
+            const p = reviewPath(safe(url.searchParams.get("f")));
+            if (req.method === "POST") writeJson(p, { ...readJson(p, {}), sent: new Date().toISOString() });
+            return send(200, { ...readJson(p, {}), listening: listening() });
           }
           if (url.pathname === "/api/swaps" || url.pathname === "/api/overhangs") {
             const p = safe(url.searchParams.get("f")).replace(/\.glb$/, `.${url.pathname.slice(5)}.json`);

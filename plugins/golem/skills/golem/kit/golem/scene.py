@@ -282,12 +282,14 @@ class Part:
 class Scene:
     """Parts on filament slots. Palette order is print priority: an earlier slot wins overlaps."""
 
-    def __init__(self, name, palette, unit="m", palettes=None, filaments=None):
+    def __init__(self, name, palette, unit="m", palettes=None, filaments=None, meta=None):
         """palette is the true colors, one material per slot. unit names the model unit for the viewer's ruler.
 
         palettes are named alternate colorings the viewer can switch to, {label: {slot: "#hex" or
         {"name": ..., "color": "#hex"}}}: the spools on hand, a night scheme, a client's brand.
-        filaments is shorthand for palettes["print"]."""
+        filaments is shorthand for palettes["print"]. meta is extra JSON for the viewer, stored in the
+        GLB's scene extras (golem.gridfinity puts part roles there)."""
+        self.meta = dict(meta or {})
         self.name = name
         self.palette = dict(palette)
         self.unit = unit
@@ -318,6 +320,16 @@ class Scene:
         b = np.array([p.mesh.bounds for p in self.parts])
         return b[:, 0].min(0), b[:, 1].max(0)
 
+    def write_info(self, path):
+        """<name>.scene.json: what the print checks need to know beside the GLB."""
+        lo, hi = self.bounds()
+        Path(path).write_text(json.dumps({
+            "name": self.name, "palette": self.palette, "palettes": self.palettes, "unit": self.unit,
+            "mm_per_unit": self.mm_per_unit, "bounds": [lo.tolist(), hi.tolist()],
+            "triangles": sum(len(p.mesh.faces) for p in self.parts), "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "parts": [{"name": p.name, "slot": p.slot, "tris": len(p.mesh.faces)} for p in self.parts],
+        }, indent=1))
+
     def export_glb(self, path):
         sc = trimesh.Scene()
         mats = {
@@ -325,7 +337,7 @@ class Scene:
                 name=s, baseColorFactor=_rgba(c), metallicFactor=0.0, roughnessFactor=0.9)
             for s, c in self.palette.items()
         }
-        sc.metadata.update({"unit": self.unit, "palettes": self.palettes})
+        sc.metadata.update({**self.meta, "unit": self.unit, "palettes": self.palettes})
         if self.mm_per_unit:
             sc.metadata["mm_per_unit"] = self.mm_per_unit
         groups = set()
@@ -372,12 +384,7 @@ class Scene:
         if variant:
             from golem.lod import record
             record(out / f"{self.name}.glb", variant, tris, args=[a for a in sys.argv[1:] if a != "--variant" and a != variant])
-        (out / f"{stem}.scene.json").write_text(json.dumps({
-            "name": self.name, "palette": self.palette, "palettes": self.palettes, "unit": self.unit,
-            "mm_per_unit": self.mm_per_unit, "bounds": [lo.tolist(), hi.tolist()],
-            "triangles": tris, "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "parts": [{"name": p.name, "slot": p.slot, "tris": len(p.mesh.faces)} for p in self.parts],
-        }, indent=1))
+        self.write_info(out / f"{stem}.scene.json")
         size = hi - lo
         print(f"{self.name}: {len(self.parts)} parts, {tris} tris, "
               f"{size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} -> {glb} ({time.time() - self.t0:.1f}s)")

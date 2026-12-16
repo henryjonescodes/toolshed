@@ -124,8 +124,22 @@ def write_manifest(stl, name, kind, source, ps, regen, filament=None, extra=None
     return path, m
 
 
+def review_glb(stl, name):
+    """<name>.glb beside an STL, so the part opens in the golem viewer for notes and print checks."""
+    import trimesh
+    from golem.scene import Scene
+
+    sc = Scene(name, {"part": "#c9ced3"}, unit="mm")
+    sc.add(f"part/{name}", trimesh.load(stl), "part")
+    sc.mm_per_unit = 1.0
+    path = os.path.splitext(stl)[0] + ".glb"
+    sc.export_glb(path)
+    sc.write_info(os.path.splitext(stl)[0] + ".scene.json")
+    return path
+
+
 def emit(shape, name, ps=None, out=None, step=True, filament=None, show=False, tolerance=0.01, angular=0.1):
-    """Export STL (and STEP), write the manifest, print the numbers. Returns the manifest."""
+    """Export STL, the viewer's GLB (and STEP), write the manifest, print the numbers. Returns the manifest."""
     import build123d as bd
     part, kind = to_build123d(shape)
     folder = os.path.abspath(out) if out else out_dir()
@@ -134,12 +148,14 @@ def emit(shape, name, ps=None, out=None, step=True, filament=None, show=False, t
     bd.export_stl(part, stl, tolerance=tolerance, angular_tolerance=angular)
     if step:
         bd.export_step(part, os.path.join(folder, name + ".step"))
+    glb = review_glb(stl, name)
     script = os.path.abspath(sys.argv[0])
     regen = ["{python}", script, "--out", "{out}", "{params}"]
     _, m = write_manifest(stl, name, kind, script, ps or {}, regen, filament,
                           {"python": sys.executable, "valid": bool(part.is_valid)})
     s = m["stats"]
     print(f"{name}: valid={m['valid']} volume={s['volume_mm3']} mm3 size={s['size_mm']} -> {stl}")
+    print(f"  review: {glb}")
     if s["bad_edges"]:
         print(f"WARNING {name}: {s['bad_edges']} non-manifold edges. Usually two cutters with coincident "
               "or tangent faces; build the cutter as one 2D profile and extrude it. Blender's bevel "
