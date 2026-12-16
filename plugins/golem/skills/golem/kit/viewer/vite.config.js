@@ -1,0 +1,155 @@
+// Serves models from GOLEM_MODELS and keeps review comments beside each GLB.
+//   GET  /api/list                    every .glb under the models folder
+//   GET  /api/stat?f=<rel>            mtimes of a model and its sidecars (lods, checks, swaps, overhangs), polled for live reload
+//   GET  /model/<rel>                 the file itself
+//   GET  /api/comments?f=<rel>        <name>.comments.json beside the model, or []
+//   POST /api/comments?f=<rel>        replace that file with the posted list
+//   GET  /api/lods?f=<rel>            <stem>.lods.json beside the model (its LoD variants), or []
+//   GET  /api/checks?f=<rel>          <file>.checks.json for that exact file (each detail version has its own) (golem.printcheck overlays per nozzle), or []
+//   GET  /api/swaps?f=<rel>           <file>.swaps.json (golem.swaps color changes by layer), or null
+//   GET  /api/overhangs?f=<rel>       <file>.overhangs.json (golem.overhang faces that need support), or null
+//   POST /api/check?f=<rel>           run golem.printcheck, golem.swaps and golem.overhang on that file unless its checks are newer
+//   GET  /api/lodmix?f=<rel>          <stem>.lodmix.json, the detail level picked per part or group
+//   POST /api/lodmix?f=<rel>          save it and compose the "mix" variant (golem.lod --mix)
+//   GET  /api/printer                 printer, nozzles and layer from golem's config.md
+//   POST /api/snap?f=<rel>            PNG data URL -> <dir>/_out/snaps/<name>-<time>.png
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+const ROOT = path.resolve(process.env.GOLEM_MODELS || process.cwd());
+const SKIP = new Set(["node_modules", ".git", "_old", "downloads"]);
+
+function safe(rel) {
+  const p = path.resolve(ROOT, rel || "");
+  if (!p.startsWith(ROOT + path.sep)) throw new Error("outside models folder");
+  return p;
+}
+
+function walk(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out);
+    else if (e.name.endsWith(".glb")) out.push({ f: path.relative(ROOT, p), mtime: fs.statSync(p).mtimeMs });
+  }
+  return out;
+}
+
+const HOME = process.env.GOLEM_HOME || path.join(process.env.HOME || "", ".golem");
+
+function printerConfig() {
+  const p = path.join(HOME, "config.md");
+  const txt = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "";
+  const get = (k) => (txt.match(new RegExp("^- " + k + ": `([^`]+)`", "m")) || [])[1];
+  const nums = (v) => (v ? v.split(/[ ,]+/).map(Number).filter((n) => n > 0) : []);
+  return { printer: get("Printer") || null, nozzles: nums(get("Nozzles")), layer: nums(get("Layer"))[0] || null };
+}
+
+const sidecar = (glb, suffix) => path.join(path.dirname(glb), path.basename(glb).split(".")[0] + suffix);
+
+// Run golem modules in order with golem's Python, beside the model; stops at the first failure.
+const golem = (glb, ...jobs) => jobs.reduce((prev, args) => prev.then((r) => (r.ok === false ? r : new Promise((done) =>
+  execFile(path.join(HOME, "venv", "bin", "python"), ["-m", ...args], { cwd: path.dirname(glb), timeout: 600000 },
+    (err, stdout, stderr) => done({ ok: !err, log: String(err ? stderr || stdout : stdout).slice(-2000) }))))), Promise.resolve({}));
+
+// One job per key at a time; a second request waits for the first.
+const running = new Map();
+const once = (key, job) => {
+  if (!running.has(key)) running.set(key, job().finally(() => running.delete(key)));
+  return running.get(key);
+};
+
+const commentsPath = (glb) => glb.replace(/\.glb$/, ".comments.json");
+
+function body(req) {
+  return new Promise((res) => {
+    let b = "";
+    req.on("data", (c) => (b += c));
+    req.on("end", () => res(b));
+  });
+}
+
+function api() {
+  return {
+    name: "golem-api",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const url = new URL(req.url, "http://x");
+        const send = (code, obj, type = "application/json") => {
+          res.statusCode = code;
+          res.setHeader("content-type", type);
+          res.end(type === "application/json" ? JSON.stringify(obj) : obj);
+        };
+        try {
+          if (url.pathname === "/api/list") return send(200, walk(ROOT).sort((a, b) => b.mtime - a.mtime));
+          if (url.pathname === "/api/stat") {
+            // the model's mtime and its sidecars', so the page refetches a file only when it changed
+            const g = safe(url.searchParams.get("f")), t = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
+            return send(200, {
+              mtime: t(g), lods: t(sidecar(g, ".lods.json")),
+              checks: t(g.replace(/\.glb$/, ".checks.json")), swaps: t(g.replace(/\.glb$/, ".swaps.json")),
+              overhangs: t(g.replace(/\.glb$/, ".overhangs.json")),
+            });
+          }
+          if (url.pathname.startsWith("/model/")) {
+            const p = safe(decodeURIComponent(url.pathname.slice(7)));
+            res.setHeader("cache-control", "no-store");
+            return send(200, fs.readFileSync(p), "model/gltf-binary");
+          }
+          if (url.pathname === "/api/comments") {
+            const p = commentsPath(safe(url.searchParams.get("f")));
+            if (req.method === "POST") {
+              fs.writeFileSync(p, JSON.stringify(JSON.parse(await body(req)), null, 1) + "\n");
+              return send(200, { ok: true, path: p });
+            }
+            return send(200, fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : []);
+          }
+          if (url.pathname === "/api/swaps" || url.pathname === "/api/overhangs") {
+            const p = safe(url.searchParams.get("f")).replace(/\.glb$/, `.${url.pathname.slice(5)}.json`);
+            return send(200, fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : null);
+          }
+          if (url.pathname === "/api/lods" || url.pathname === "/api/checks") {
+            const g = safe(url.searchParams.get("f"));
+            const p = url.pathname === "/api/lods" ? sidecar(g, ".lods.json") : g.replace(/\.glb$/, ".checks.json");
+            return send(200, fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : []);
+          }
+          if (url.pathname === "/api/check" && req.method === "POST") {
+            const g = safe(url.searchParams.get("f"));
+            const fresh = (p) => fs.existsSync(p) && fs.statSync(p).mtimeMs >= fs.statSync(g).mtimeMs;
+            if (fresh(g.replace(/\.glb$/, ".checks.json")) && fresh(g.replace(/\.glb$/, ".swaps.json"))
+              && fresh(g.replace(/\.glb$/, ".overhangs.json"))) return send(200, { fresh: true });
+            return send(200, await once(g, () => golem(g, ["golem.printcheck", g], ["golem.swaps", g], ["golem.overhang", g])));
+          }
+          if (url.pathname === "/api/lodmix") {
+            const g = safe(url.searchParams.get("f")), p = sidecar(g, ".lodmix.json");
+            if (req.method !== "POST") return send(200, fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : {});
+            fs.writeFileSync(p, JSON.stringify(JSON.parse(await body(req)), null, 1) + "\n");
+            return send(200, await once(p, () => golem(g, ["golem.lod", g, "--mix"])));
+          }
+          if (url.pathname === "/api/printer") return send(200, printerConfig());
+          if (url.pathname === "/api/snap" && req.method === "POST") {
+            const glb = safe(url.searchParams.get("f"));
+            const dir = path.join(path.dirname(glb), "_out", "snaps");
+            fs.mkdirSync(dir, { recursive: true });
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+            const p = path.join(dir, `${path.basename(glb, ".glb")}-${url.searchParams.get("view") || "view"}-${stamp}.png`);
+            const data = (await body(req)).replace(/^data:image\/png;base64,/, "");
+            fs.writeFileSync(p, Buffer.from(data, "base64"));
+            return send(200, { path: p });
+          }
+        } catch (e) {
+          return send(400, { error: String(e.message || e) });
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [react(), api()],
+  server: { port: Number(process.env.GOLEM_VIEWER_PORT || 3940), strictPort: true, host: "127.0.0.1" },
+});

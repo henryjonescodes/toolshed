@@ -1,0 +1,21 @@
+{
+  "name": "toolshed",
+  "owner": {
+    "name": "Henry Jones"
+  },
+  "metadata": {
+    "description": "Agent plugins by Henry Jones",
+    "version": "0.6.0"
+  },
+  "plugins": [
+    {
+      "name": "golem",
+      "version": "0.6.0",
+      "description": "Agentic 3D toolkit: model parts as code in build123d with a live viewer and parametric FreeCAD files, move models between programs (Blender round trip with a part manifest), and slice and inspect Bambu Studio projects from the command line or the app. Installs one Python environment in ~/.golem and refreshes its helpers at each session start.",
+      "author": {
+        "name": "golem"
+      },
+      "source": "./plugins/golem"
+    }
+  ]
+}

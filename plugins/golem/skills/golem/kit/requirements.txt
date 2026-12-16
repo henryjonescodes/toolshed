@@ -1,0 +1,18 @@
+# build123d 0.13 and later moved to OCP 8; CadQuery 2.8 needs OCP 7.9. These pins share one kernel,
+# so a CadQuery shape (cq-gridfinity) converts to build123d without a file in between.
+# Move them together, and rerun the gridfinity match check after any change.
+build123d==0.12.0
+cadquery==2.8.0
+cqgridfinity==0.5.7
+ocp_viewer==1.4.0
+ocp_vscode==4.4.0
+numpy
+matplotlib
+# The scene kit (golem.scene): mesh parts, GLB export, per-filament booleans for print STLs.
+trimesh==5.2.5
+manifold3d==4.0.0
+shapely==2.2.0
+mapbox_earcut==2.1.0
+# golem.printcheck: ray casting for the thin-feature check (embree is the fast path, rtree the fallback)
+embreex==4.4.0.post1
+rtree==1.4.1
