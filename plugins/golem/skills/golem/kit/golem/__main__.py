@@ -19,11 +19,13 @@ MODULES = {
     "record": ("golem.part", "write a manifest for a file another tool made"),
     "compare": ("golem.meshcheck", "do two STLs match"),
     "gridfinity": ("golem.gridfinity", "bins, labels, baseplates"),
+    "plate": ("golem.plate", "lay STLs onto one plate of a Studio project"),
 }
 # name: (script run as it is, help)
 SCRIPTS = {
     "slice": ("bambu/slice.py", "slice a 3MF with Bambu Studio: time, grams, swaps"),
     "settings": ("bambu/settings.py", "show or copy a 3MF's settings"),
+    "designer": ("bambu/designer.py", "carry downloads' print settings onto their own objects"),
     "layers": ("bambu/gcode_layers.py", "filament per layer in a sliced 3MF"),
     "topview": ("bambu/gcode_topview.py", "paint what prints, seen from above"),
     "support-audit": ("bambu/support_audit.py", "what each extrusion rests on"),

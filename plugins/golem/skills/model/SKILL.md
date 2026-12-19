@@ -13,7 +13,7 @@ A model is a Python script. Running it writes the printable files and puts the m
 |---|---|---|
 | A precise part: fits, holes, a bracket | `templates/part.py` | below |
 | A part that extends a gridfinity bin | `templates/notched_bin.py` | `references/gridfinity.md` |
-| Gridfinity bins, labels, baseplates | `~/.golem/bin/golem gridfinity bin 2x2x7 --rows "M3,M4/nuts,washers" --name m3` | `references/gridfinity.md` |
+| Gridfinity bins, labels, baseplates | `~/.golem/bin/golem gridfinity cup 2x2x7 --name m3 --param rows="M3,M4/nuts,washers"` | `references/gridfinity.md` |
 | A house, a diorama, a figure from simple forms in a few colors | `templates/scene.py` | `references/scene.md` |
 | A part the person will edit by hand in FreeCAD | `templates/freecad.py` | `references/freecad.md` |
 | A STEP, STL or 3MF from somewhere else | `~/.golem/bin/golem show <file>` | |
@@ -64,5 +64,5 @@ After every change, run the script, compare the printed size with what was asked
   millimetre leaves it floating, which the slicer flags as a floating cantilever.
 - Text smaller than about 4 mm in a regular weight can slice to nothing. Use a heavy face
   (Arial Black, Verdana Bold) and check the slicer's grams for that part.
-- Gridfinity bins with cq-gridfinity, including lighter bins: `references/gridfinity.md`.
+- Gridfinity bins from Gridfinity Extended, with switches the viewer can flip: `references/gridfinity.md`.
 - Slicer work (plates, filaments, slicing) is a separate job. Hand over the exported file path.

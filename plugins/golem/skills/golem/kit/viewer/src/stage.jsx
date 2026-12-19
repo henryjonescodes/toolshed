@@ -21,6 +21,13 @@ export const partName = (o) => {
   return n.includes("/") || !g || g === "Scene" ? n : `${g}/${n}`;
 };
 
+// Black filament shades to a flat silhouette, so very dark colors are lifted to a charcoal on screen.
+const shown = (hex) => {
+  const c = new THREE.Color(hex), hsl = {};
+  c.getHSL(hsl);
+  return hsl.l < 0.16 ? c.setHSL(hsl.h, hsl.s, 0.16) : c;
+};
+
 export function Model({ url, toon, palette, hidden, hiddenGroups, lift, onPick, onHover, onLoaded }) {
   const { scene } = useGLTF(url);
   const invalidate = useThree((s) => s.invalidate);
@@ -39,7 +46,7 @@ export function Model({ url, toon, palette, hidden, hiddenGroups, lift, onPick, 
   useEffect(() => {
     root.traverse((o) => {
       if (!o.isMesh) return;
-      const color = palette?.[o.userData.std.name]?.color || o.userData.true;
+      const color = shown(palette?.[o.userData.std.name]?.color || o.userData.true);
       o.userData.std.color.set(color);
       o.userData.toon.color.set(color);
       o.material = toon ? o.userData.toon : o.userData.std;
@@ -172,6 +179,10 @@ export function Draft({ draft, onSave, onCancel }) {
   useEffect(() => { const id = setTimeout(() => box.current?.focus(), 50); return () => clearTimeout(id); }, []);
   const save = () => text.trim() && onSave(text.trim());
   return (
+    <>
+    <Html position={draft.point} center zIndexRange={[31, 0]}>
+      <div className="pin drafting"><span>+</span></div>
+    </Html>
     <Html position={draft.point} zIndexRange={[30, 0]}>
       <div className="draft" onPointerDown={(e) => e.stopPropagation()}>
         <div className="draft-part">{draft.part}</div>
@@ -188,5 +199,6 @@ export function Draft({ draft, onSave, onCancel }) {
         </div>
       </div>
     </Html>
+    </>
   );
 }

@@ -118,6 +118,7 @@ def check(glb, angle=45.0, bridge=10.0, layer=None, lip=0.8):
     top = sorted(parts.items(), key=lambda kv: -(kv[1]["overhang"] + kv[1]["ceiling"]))
     rec = {"angle": angle, "bridge_mm": bridge, "layer": layer, "file": out.name if overlay.geometry else None,
            "overhang_mm2": round(totals["overhang"], 1), "ceiling_mm2": round(totals["ceiling"], 1),
+           "area_mm2": round(sum(float(m.area) for m in solids.values()), 1),
            "bridge_mm2": round(totals["bridge"], 1),
            "parts": [{"part": p, "slot": v["slot"], "overhang_mm2": round(v["overhang"], 1), "ceiling_mm2": round(v["ceiling"], 1)}
                      for p, v in top],

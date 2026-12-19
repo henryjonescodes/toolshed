@@ -26,6 +26,9 @@ BEAD = 4     # pixel radius painted around each extrusion point, about a 0.4 mm 
 
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     plate, box, colors, zmax = "1", None, {}, None
     for flag in ("--plate", "--box", "--zmax", "--colors"):
         if flag in argv:

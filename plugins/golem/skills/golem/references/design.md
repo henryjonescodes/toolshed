@@ -7,7 +7,7 @@ join up and why each choice was made.
 flowchart LR
   R[Request] --> C{Source}
   C -->|precise part| B[build123d script]
-  C -->|gridfinity| G[cq-gridfinity in the same venv]
+  C -->|gridfinity bin| G[Gridfinity Extended through OpenSCAD]
   C -->|sculpted, text, art| N[Blender-native script or edit]
   B --> M[(STL + STEP + .cad.json)]
   G --> M
@@ -29,7 +29,7 @@ package in step with the installed plugin version. The venv is never shipped in 
 is about two gigabytes of platform binaries.
 
 The person's models live apart from both, in a models folder (ideally its own git repo) with
-model scripts and `exports/`. A project folder (a drawer of bins, a badge) keeps its own scripts
+model scripts and their build folders. A project folder (a drawer of bins, a badge) keeps its own scripts
 and deliverables and runs them with golem's Python; it does not grow a venv of its own.
 
 ## One engine, two libraries, one kernel
@@ -45,8 +45,15 @@ gone), so the pins move together. With one kernel a CadQuery solid becomes a bui
 memory (`Shape.cast(cq_shape.wrapped)`), so a bin from cq-gridfinity can be cut, filleted and
 combined with build123d code before export.
 
+Gridfinity bins themselves moved to Gridfinity Extended (OpenSCAD, GPL-3.0, widely used and
+actively maintained), because it carries every standard bin feature as a documented switch: the
+lip styles, scoop, efficient floor, magnets and a socket for each common label system. golem calls
+it on the command line and treats the STL as a mesh, so its license does not reach golem's code,
+and the switches pass through to the viewer for rebuilds. cq-gridfinity stays for baseplates,
+trays and bins that need build123d cuts.
+
 The decision holds until CadQuery ships on OCP 8. Then unpin both, rerun the gridfinity match
-check (`golem compare` against the last known STLs), and keep whichever pair passes.
+check (`golem.meshcheck` against the last known STLs), and keep whichever pair passes.
 
 ## The part manifest
 
@@ -94,4 +101,5 @@ eyes: the final look in Preview, and Print.
 | MCP for Blender (formerly blender-mcp) | GPL 3 since 2.4 (MIT before), active | Optional, not wired in. Gives a live link to an open Blender (run Python, look at the viewport), which file round trips cannot. Costs: an unauthenticated local socket that runs any Python, anonymous telemetry unless `DISABLE_TELEMETRY=true`, and an addon the person installs. Turn it on per machine if live editing is wanted. |
 | text-to-cad | MIT, build123d based | Not vendored. Its installer adds itself to every agent and auto-updates, and it slices with OrcaSlicer, which would be a second exit. Worth reading for ideas. |
 | Community build123d skills | Unreviewed, mixed | Not vendored; the model skill already covers the API traps met in practice. |
-| gflabel | build123d gridfinity labels | Not needed yet; a candidate if label strips multiply. |
+| gflabel | build123d gridfinity labels | Dependency, pinned. Draws label art. |
+| Gridfinity Extended | OpenSCAD, GPL-3.0, active | Vendored at a pinned commit in `~/.golem/vendor`, run as a command. Its STLs are data, so the license stays with it. |

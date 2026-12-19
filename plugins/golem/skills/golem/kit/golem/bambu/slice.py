@@ -40,6 +40,9 @@ def fmt(sec):
 
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     as_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]
     plate, studio = "0", STUDIO
@@ -51,7 +54,9 @@ def main(argv):
     out = os.path.abspath(argv[1]) if len(argv) > 1 else src[:-4] + "_sliced.3mf"
     log = out[:-4] + ".log"
     with open(log, "w") as f:
-        rc = subprocess.run([studio, "--slice", plate, "--export-3mf", out, src], stdout=f, stderr=subprocess.STDOUT).returncode
+        # Studio writes result.json into its working folder, so run it beside the output
+        rc = subprocess.run([studio, "--slice", plate, "--export-3mf", out, src], stdout=f, stderr=subprocess.STDOUT,
+                            cwd=os.path.dirname(out)).returncode
     if not os.path.exists(out):
         tail = open(log).read().splitlines()[-15:]
         sys.exit(f"slice failed (exit {rc}), no {out}. Log {log} ends:\n" + "\n".join(tail))

@@ -1,20 +1,20 @@
-"""Gridfinity parts on top of cq-gridfinity: compartment bins with a Cullenect label socket on a
-rail, two-color Cullenect labels from gflabel, stacking trays, handle bins and edited baseplates.
+"""Gridfinity parts: bins from Gridfinity Extended (golem.gfe) with golem's compartments and
+two-color Cullenect labels, and stacking trays, handle bins and edited baseplates on cq-gridfinity.
 
-    from golem.gridfinity import compartment_bin, label_strip, to_mesh
-    b = compartment_bin(2, 2, 7, [["M3x6", "M3x8", "M3x12"], ["M3x16", "#nut", "#washer"]])
-    b.shape                      # CadQuery workplane, centered on XY, z from 0
-    base, text = label_strip(b)  # print face up: base white, text black
+    from golem.gridfinity import cup, label_strip, emit_cup
+    b = cup(2, 2, 7, [["6", "8", "12"], ["16", "#nut", "#washer"]], tag="M3")
+    b.shape                      # trimesh, centered on XY, z from 0
+    base, text = label_strip(b)  # print face up: base in one filament, text in another
+    emit_cup(b, "m3", "build")   # STL, viewer GLB and the switches, for the viewer's Rebuild
 
 Rows run front to back along Y, compartments left to right along X, and a row may give
-(label, weight) pairs to size its compartments. rail="center" puts a label rail between two rows,
-rail="back" a label ledge on the back wall over one row. A label cell "#nut", "#washer",
-"#lockwasher" or "#magnet" prints gflabel's icon; any other gflabel fragment ("{bolt(12)}") passes through. Rails and labels stop 2 mm under the
-bin's 7u line, so a bin stacked on top seats in the lip without touching them.
+(label, weight) pairs to size its compartments. The label shelf runs along the back wall with a
+Cullenect socket. A label cell "#nut", "#washer", "#lockwasher" or "#magnet" prints gflabel's icon;
+any other gflabel fragment ("{bolt(12)}") passes through.
 
 Command line, one bin and its label:
 
-    golem gridfinity bin 2x2x7 --rows "M3x16,Nuts,Washers/M3x6,M3x8,M3x12" --out bins --name m3
+    golem gridfinity cup 2x2x7 --name m3 --param rows="6,8,12/16,#nut,#washer" --param tag=M3
 """
 import math
 import os
@@ -28,7 +28,9 @@ FLOOR_Z = 7.0          # interior floor of a standard bin
 LITE_FLOOR_Z = 0.75    # interior floor of a lite_style bin
 BIN_TOP = 3.8          # a bin's rim stands this far above 7 mm per unit
 CLEAR_LIP = 2.0        # rails and labels stay this far under the 7u line (stacked feet reach down to it)
-DIV_T = 1.2            # divider wall
+DIV_T = 1.2            # divider wall, as Gridfinity Extended makes it
+GFE_WALL = 1.2         # Gridfinity Extended's outer wall (measured)
+GFE_HEADROOM = 0.8     # its compartment walls stop this far under the 7u line
 RAIL_W = 14.0          # label rail (center) or ledge (back) top width
 # Cullenect v2 socket, as Gridfinity Extended cuts it: a rounded pocket with a rib along each long
 # edge that snaps into the label's side groove. Labels come from gflabel's cullenect base.
@@ -72,13 +74,18 @@ class Bin:
     shape: object = None
     inner: tuple = (0, 0)
     pocket: dict = field(default_factory=dict)   # x0, x1, yc, z_top, lines: [(y, [(x, w, text), ...]), ...]
+    row_w: list = None    # each row's share of the depth, front to back
 
 
 def _norm_rows(rows):
-    out = []
+    """Rows as ([[(name, weight), ...], ...], row weights). A row is a list of cells, or
+    {"w": depth weight, "cells": [...]}."""
+    out, row_w = [], []
     for r in rows:
-        out.append([(c, 1.0) if isinstance(c, str) else (c[0], float(c[1])) for c in r])
-    return out
+        w, cells = (float(r.get("w", 1.0)), r["cells"]) if isinstance(r, dict) else (1.0, r)
+        out.append([(c, 1.0) if isinstance(c, str) else (c[0], float(c[1])) for c in cells])
+        row_w.append(w)
+    return out, row_w
 
 
 def _spans(lo, hi, weights, wall):
@@ -93,71 +100,79 @@ def _spans(lo, hi, weights, wall):
     return out
 
 
-def compartment_bin(L, W, H, rows, rail="center", lite=False, wall=None, scoops=False, tag=""):
-    """L x W x H bin (grid units, L along X) with compartments and a label rail.
+def cup(L, W, H, rows=None, tag="", **switches):
+    """A standard bin from Gridfinity Extended, with golem's per-row compartments and label art.
 
-    rows: front to back, each a list of labels or (label, weight). rail: "center" (exactly two
-    rows), "back" (one row, ledge on the back wall) or None."""
-    rows = _norm_rows(rows)
-    if rail == "center" and len(rows) != 2:
-        raise ValueError("a center rail needs exactly two rows")
-    if rail == "back" and len(rows) != 1:
-        raise ValueError("a back ledge takes one row")
-    gb = GridfinityBox(L, W, H, lite_style=lite)
-    if wall:
-        gb.wall_th = wall
-    shell = gb.render()
-    wt = gb.wall_th
-    ox, oy = (L * GRU - 0.5) / 2, (W * GRU - 0.5) / 2
-    ix, iy = ox - wt, oy - wt
-    floor = LITE_FLOOR_Z if lite else FLOOR_Z
-    zt = H * GRHU - CLEAR_LIP
-    ins = []
-    # row bands along Y
-    rw = RAIL_W
-    if rail == "center":
-        hw = rw / 2
-        bands = [(-iy - 0.3, -hw + 2), (hw - 2, iy + 0.3)]   # dividers run into the rail: no shared edges
-        drop = (rw - DIV_T) / 2
-        ins.append(_yz_prism([(-hw, zt), (hw, zt), (DIV_T / 2, zt - drop), (DIV_T / 2, floor - 0.1),
-                              (-DIV_T / 2, floor - 0.1), (-DIV_T / 2, zt - drop)], -ix - 0.3, ix + 0.3))
-        yc = 0.0
-    elif rail == "back":
-        y0 = iy - rw
-        bands = [(-iy - 0.3, y0 + 2)]
-        face = 4.0
-        ins.append(_yz_prism([(y0, zt), (iy + 0.3, zt), (iy + 0.3, zt - face - rw - 0.3),
-                              (y0, zt - face)], -ix - 0.3, ix + 0.3))
-        yc = y0 + rw / 2
-    else:
-        bands = _spans(-iy - 0.3, iy + 0.3, [1.0] * len(rows), DIV_T)
-        yc = None
-        for (a, b), (c, d) in zip(bands, bands[1:]):
-            ins.append(_box(-ix - 0.3, ix + 0.3, b, c, floor - 0.1, zt))
-    lines = []
-    for (ya, yb), row in zip(bands, rows):
-        spans = _spans(-ix - 0.3, ix + 0.3, [w for _, w in row], DIV_T)
-        for (a, b), (c, d) in zip(spans, spans[1:]):
-            ins.append(_box(b, c, ya, yb, floor - 0.1, zt))
-        lines.append([((a + b) / 2, b - a, t) for (a, b), (t, _) in zip(spans, row)])
-    if ins:
-        solid = ins[0]
-        for s in ins[1:]:
-            solid = solid.union(s)
-        keep = (cq.Workplane("XY").box(2 * ox - 1.0, 2 * oy - 1.0, zt + 1 - floor + 0.2, centered=(True, True, False))
-                .edges("|Z").fillet(3.25).translate((0, 0, floor - 0.2)))   # inside the walls, above the feet
-        shell = shell.union(solid.intersect(keep))
-    b = Bin(L, W, H, rows, rail, tag, shell, (ix, iy))
-    if yc is not None:
-        sl, h, z0 = L * GRU - SOCKET_SHORT, SOCKET_H / 2, zt - SOCKET_D
-        cut = (cq.Workplane("XY").box(sl, SOCKET_H, SOCKET_D + 1, centered=(True, True, False))
-               .edges("|Z").fillet(SOCKET_R).translate((0, yc, z0)))
-        for y in (yc - h, yc + h - RIB_W):
-            cut = cut.cut(_box(-sl / 2, sl / 2, y, y + RIB_W, z0 + RIB_Z, z0 + RIB_Z + RIB_H))
-        b.shape = b.shape.cut(cut)
-        ys = [LABEL_H / 4, -LABEL_H / 4] if rail == "center" else [0.0]
-        b.pocket = dict(yc=yc, z_top=zt, lines=list(zip(ys, list(reversed(lines)))))   # back row first
+    rows: front to back, each a list of names or (name, weight) pairs sizing its compartments, or
+    {"w": depth weight, "cells": [...]} for a row deeper or shallower than the rest, or None for one
+    open compartment. Gridfinity Extended makes the shell, the rows and, when every
+    row has the same equal split, the columns; rows that differ get their walls from golem, at
+    Gridfinity Extended's wall thickness and height. switches: golem.gfe.SWITCHES (label, scoop,
+    lip, floor, magnets) or any Gridfinity Extended parameter by name.
+
+    The label shelf runs along the back wall. With a label socket, b.pocket says where the label
+    seats and what its art shows: one line per row, the back row on top."""
+    import trimesh
+    from golem import gfe
+    rows, row_w = _norm_rows(rows or [[""]])
+    even = all(w == 1.0 for w in row_w)   # Gridfinity Extended only spaces rows evenly
+    uniform = even and len({len(r) for r in rows}) == 1 and all(w == 1.0 for r in rows for _, w in r)
+    cols = len(rows[0]) if uniform else 1
+    sw = {**switches, "rows": len(rows) if even else 1, "cols": cols}
+    m = gfe.cup_mesh(L, W, H, **sw)
+    sock = gfe.label_socket(m) if sw.get("label", gfe.DEFAULTS["label"]) != "none" else None
+    ix, iy = L * GRU / 2 - 0.25 - GFE_WALL, W * GRU / 2 - 0.25 - GFE_WALL
+    bands = _spans(-iy, iy, row_w, DIV_T)
+    if not uniform:
+        floor = _floor_z(m)
+        wall_h = H * GRHU - GFE_HEADROOM - floor + 0.4
+        walls = []
+        if not even:   # golem draws the row walls too
+            for (_, y0), (y1, _) in zip(bands, bands[1:]):
+                w = trimesh.creation.box((2 * ix + 0.6, y1 - y0, wall_h))
+                w.apply_translation((0, (y0 + y1) / 2, (H * GRHU - GFE_HEADROOM + floor - 0.4) / 2))
+                walls.append(w)
+        for (ya, yb), row in zip(bands, rows):
+            spans = _spans(-ix, ix, [w for _, w in row], DIV_T)
+            for (_, x0), (x1, _) in zip(spans, spans[1:]):
+                w = trimesh.creation.box((x1 - x0, yb - ya + 0.6, H * GRHU - GFE_HEADROOM - floor + 0.4))
+                w.apply_translation(((x0 + x1) / 2, (ya + yb) / 2, (H * GRHU - GFE_HEADROOM + floor - 0.4) / 2))
+                walls.append(w)
+        if walls and sock:   # walls stop clear of the label socket
+            keep_out = trimesh.creation.box((sock["x_len"] + 1.0, SOCKET_H + 0.6, H * GRHU))
+            keep_out.apply_translation((sock["xc"], sock["yc"], sock["floor"] - 0.01 + H * GRHU / 2))
+            walls = [trimesh.boolean.difference([w, keep_out], engine="manifold") for w in walls]
+        if walls:
+            m = trimesh.boolean.union([m] + walls, engine="manifold")
+    b = Bin(L, W, H, rows, "back" if switches.get("label", gfe.DEFAULTS["label"]) != "none" else None,
+            tag, m, (ix, iy), row_w=row_w)
+    b.switches = {**gfe.DEFAULTS, **switches}
+    if sock:
+        lines = []
+        for (ya, yb), row in zip(bands, rows):
+            spans = _spans(-ix, ix, [w for _, w in row], DIV_T)
+            lines.append([((x0 + x1) / 2, x1 - x0, t) for (x0, x1), (t, _) in zip(spans, row)])
+        ys = [0.0] if len(rows) == 1 else [LABEL_H / 4, -LABEL_H / 4]
+        b.pocket = dict(xc=sock["xc"], yc=sock["yc"], floor=sock["floor"], lines=list(zip(ys, list(reversed(lines))[:2])))
     return b
+
+
+def box(L, W, H, **switches):
+    """A plain open bin: one compartment, no label, the scoop on. Returns the trimesh."""
+    return cup(L, W, H, **{"label": "none", **switches}).shape
+
+
+def compartment_bin(L, W, H, rows, rail="back", tag="", **switches):
+    """cup() with a label socket (rail "back") or without one (rail None)."""
+    return cup(L, W, H, rows, tag, **{"label": "cullenect" if rail else "none", **switches})
+
+
+def _floor_z(m):
+    """Top of the cup's floor: the highest upward face below half height near the middle."""
+    import numpy as np
+    n, c = m.face_normals, m.triangles_center
+    sel = (n[:, 2] > 0.99) & (c[:, 2] < m.bounds[1][2] / 2) & (np.abs(c[:, 0]) < 15) & (np.abs(c[:, 1]) < 15)
+    return float(c[sel, 2].max()) if sel.any() else FLOOR_Z
 
 
 def _text(txt, cap, fit_w, z0, depth, max_h=None):
@@ -200,6 +215,8 @@ def _tab_art(b, L, Wd, cx0):
     """Style "tab": a dark tab with the bin's tag knocked out, rules between cells, and a big
     value or icon per cell. Returns the dark (text-filament) solid in label coordinates."""
     p = b.pocket
+    if not b.tag and not any(t for _, row in p["lines"] for _, _, t in row):
+        return None   # nothing to say: a blank label
     z0, d = LABEL_T - TEXT_DEPTH, TEXT_DEPTH + 0.2
     two = len(p["lines"]) == 2
     half = Wd / 2
@@ -262,8 +279,11 @@ def label_strip(b, in_place=False):
     base, text = body, None
     if dark is not None:
         text = bd.Part(dark.val().wrapped) & body
-        base = body - text
-    mv = bd.Location((0, p["yc"], p["z_top"] - SOCKET_D)) if in_place else bd.Location((0, 0, 0))
+        if not isinstance(text, bd.Part) or text.volume < 1e-6:
+            text = None
+        else:
+            base = body - text
+    mv = bd.Location((p.get("xc", 0), p["yc"], p["floor"])) if in_place else bd.Location((0, 0, 0))
     return base.moved(mv), (text.moved(mv) if text is not None else None)
 
 
@@ -360,9 +380,11 @@ def corner_bar(plate, bar_w=60.0, depth=2 * GRU + 4.0, height=3.0):
 # ---------- meshes for the viewer ----------
 
 def to_mesh(shape, tol=0.05, ang=0.2):
-    """CadQuery or build123d shape to a trimesh, for golem.scene."""
+    """CadQuery or build123d shape to a trimesh, for golem.scene. A trimesh passes through."""
     import numpy as np
     import trimesh
+    if isinstance(shape, trimesh.Trimesh):
+        return shape
     s = shape.val() if hasattr(shape, "val") else shape
     if hasattr(shape, "vals") and len(shape.vals()) > 1:
         s = cq.Compound.makeCompound(shape.vals())
@@ -415,30 +437,79 @@ def preview(name, placed, out, plates=(), palette=None, hide=("baseplate",)):
 
 # ---------- command line ----------
 
+def rows_text(rows, row_w=None):
+    """Rows as the command line writes them: rows front to back split by '/', cells by ',', a
+    cell's width weight after ':', a row's depth weight after ';' ("a,b:1.5;2/c")."""
+    row_w = row_w or [1.0] * len(rows)
+    cell = lambda c: c if isinstance(c, str) else (c[0] if float(c[1]) == 1 else f"{c[0]}:{c[1]:g}")
+    return "/".join(",".join(cell(c) for c in r) + ("" if float(w) == 1 else f";{w:g}") for r, w in zip(rows, row_w))
+
+
+def parse_rows(text):
+    if not text:
+        return None
+    out = []
+    for r in text.split("/"):
+        r, _, w = r.partition(";")
+        cells = [(c.split(":")[0], float(c.split(":")[1])) if ":" in c else c for c in r.split(",")]
+        out.append({"w": float(w), "cells": cells} if w else cells)
+    return out
+
+
+def emit_cup(b, name, out, label_out=None, heights=None):
+    """Write a cup and its label (base and text) with golem.part.emit, recording the cup's switches
+    so the viewer can rebuild this one bin with others: `golem rebuild <name>.glb --param scoop=off`.
+    heights ({7: "stacked", 15: "tall"}) are the project's usual heights, drawn as stops on the height track."""
+    from golem import gfe
+    from golem.part import emit
+    # rows and cols come from the compartment rows, so the record keeps the rows text instead
+    size = f"{b.L}x{b.W}x{b.H}"
+    values = {**{k: str(v) for k, v in b.switches.items()}, "rows": rows_text(b.rows, b.row_w), "tag": b.tag, "size": size}
+    # rows and tag are what the bin holds, not options, so they are their own defaults
+    base = {**{k: str(v) for k, v in gfe.DEFAULTS.items()}, "rows": values["rows"], "tag": b.tag, "size": size}
+    params = {k: values.get(k, base[k]) for k in gfe.FIELDS}
+    defaults = {k: base[k] for k in gfe.FIELDS}
+    source = {"script": os.path.abspath(__file__), "cwd": os.path.abspath(out), "python": sys.executable,
+              "params": params, "defaults": defaults, "choices": gfe.CHOICES, "live": True,
+              # the compartment plan is drawn to the bin's inside size, with its wall thickness
+              "fields": {**gfe.FIELDS, "rows": {**gfe.FIELDS["rows"], "extent": [round(2 * b.inner[0], 1), round(2 * b.inner[1], 1)], "gap": DIV_T,
+                                                            # the size field's first two numbers are grid cells of GRU mm
+                                                            "grid": {"field": "size", "pitch": GRU, "inset": round(2 * (0.25 + GFE_WALL), 2)}},
+                         "size": {**gfe.FIELDS["size"], "stops": [{"at": int(u), "label": t} for u, t in sorted((heights or {}).items())]}},
+              "rebuild": ["{python}", "-m", "golem", "gridfinity", "cup", f"{b.L}x{b.W}x{b.H}", "--name", name,
+                          "--out", "{out}", "--labels", "{dir1}",
+                          *(["--heights", ",".join(f"{u}={t}" for u, t in sorted(heights.items()))] if heights else []), "{params}"],
+              "dirs": [os.path.abspath(out), os.path.abspath(label_out or out)], "prebuild": True}
+    made = {"bin": emit(b.shape, name, params, out=out, source=source)}
+    if b.pocket:
+        base, text = label_strip(b)
+        made["label"] = emit(base, name + "_label_base", params, out=label_out or out, step=False, filament=1)
+        if text is not None:
+            made["text"] = emit(text, name + "_label_text", params, out=label_out or out, step=False, filament=2)
+    return made
+
+
 def _main(argv):
     import argparse
-    from golem.part import emit
-    ap = argparse.ArgumentParser(prog="golem gridfinity")
+    from golem import gfe
+    ap = argparse.ArgumentParser(prog="golem gridfinity", description="Gridfinity bins from Gridfinity Extended")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    b = sub.add_parser("bin", help="compartment bin and its label")
-    b.add_argument("size", help="LxWxH in grid units, L along X")
-    b.add_argument("--rows", required=True, help="rows front to back split by '/', compartments by ','; label:weight sizes one")
-    b.add_argument("--rail", default="auto", choices=["auto", "center", "back", "none"])
-    b.add_argument("--name", required=True)
-    b.add_argument("--out", default="build")
-    b.add_argument("--lite", action="store_true")
+    c = sub.add_parser("cup", help="a bin, its compartments and its label")
+    c.add_argument("size", help="LxWxH in grid units, L along X")
+    c.add_argument("--name")
+    c.add_argument("--out", default="build")
+    c.add_argument("--labels", help="folder for the label parts (default: --out)")
+    c.add_argument("--heights", default="", metavar="U=NAME,...", help="the usual heights, shown as stops: 7=stacked,15=tall")
+    c.add_argument("--param", action="append", default=[], metavar="K=V",
+                   help="rows, tag, or a switch: " + ", ".join(f"{k} ({'/'.join(v) if v else 'int'})"
+                                                              for k, v in ((k, gfe.SWITCHES[k][1]) for k in gfe.SWITCHES)))
     a = ap.parse_args(argv)
-    L, W, H = (int(x) for x in a.size.lower().split("x"))
-    rows = [[(c.split(":")[0], float(c.split(":")[1])) if ":" in c else c for c in r.split(",")] for r in a.rows.split("/")]
-    rail = {"auto": "center" if len(rows) == 2 else "back" if len(rows) == 1 else None, "none": None}.get(a.rail, a.rail)
-    bn = compartment_bin(L, W, H, rows, rail=rail, lite=a.lite)
-    ps = dict(size=a.size, rows=a.rows, rail=a.rail, lite=a.lite)
-    emit(bn.shape, a.name, ps, out=a.out, step=False)
-    if bn.pocket:
-        base, text = label_strip(bn)
-        emit(base, a.name + "_label_base", ps, out=a.out, step=False, filament=1)
-        if text is not None:
-            emit(text, a.name + "_label_text", ps, out=a.out, step=False, filament=2)
+    ps = dict(p.split("=", 1) for p in a.param)
+    L, W, H = (int(v) for v in ps.pop("size", a.size).lower().split("x"))   # --param size= wins, for rebuilds
+    rows, tag = parse_rows(ps.pop("rows", "")), ps.pop("tag", "")
+    b = cup(L, W, H, rows, tag, **ps)
+    heights = {int(u): t for u, t in (h.split("=", 1) for h in a.heights.split(",") if h)}
+    emit_cup(b, a.name or f"cup_{a.size}", a.out, a.labels, heights)
 
 
 if __name__ == "__main__":

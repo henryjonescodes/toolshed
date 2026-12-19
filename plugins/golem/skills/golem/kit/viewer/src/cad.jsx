@@ -1,8 +1,9 @@
 // CAD: the clicked face, parameters that rebuild the part, named features and a section cut.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { Note, Panel, Row, Rows, Section, Seg, Stats, fmt, useViewer } from "./ui.jsx";
+import { CellsEditor } from "./cells.jsx";
+import { Check, Choice, Field, FieldGroups, Note, useMenu, Panel, Row, Rows, Section, Seg, Stats, Track, fmt, useViewer } from "./ui.jsx";
 
 // The face id golem.brep wrote on each vertex; absent on plain meshes.
 export const faceAt = (mesh, face) => {
@@ -76,32 +77,107 @@ export function SectionCut({ cut, box }) {
   return null;
 }
 
-function Params({ source, rebuild, building }) {
+const pretty = (k) => k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+// The part's parameters as an editor. A script may describe its fields in source.fields
+// ({key: {label, group, hint, placeholder, kind, ends}}) and offer choices in source.choices:
+// on and off shows as a checkbox, up to three options as a segmented control and more as a menu,
+// kind "cells" as a full-width cell plan. A live model (source.live) rebuilds on every change, a text
+// field when it loses focus. Every change is sent at once; the server builds only the newest. preview
+// says which params are wanted, so a prebuilt variant can show at once.
+function Params({ source, rebuild, preview, building }) {
   const [edits, setEdits] = useState({});
-  useEffect(() => setEdits({}), [source]);
+  const [drafts, setDrafts] = useState({});
+  const onMenu = useMenu();
+  const [advanced, setAdvancedState] = useState(() => localStorage.getItem("golem.advanced") === "1");
+  const setAdvanced = (on) => { localStorage.setItem("golem.advanced", on ? "1" : "0"); setAdvancedState(on); };
+  const sent = useRef(null);
   const names = Object.keys(source.defaults || {});
+  const saved = (k) => String(source.params?.[k] ?? source.defaults[k]);
+  const shown = (k) => edits[k] ?? saved(k);
+  const values = (over = {}) => Object.fromEntries(names.map((k) => [k, over[k] ?? shown(k)]));
+  const pending = names.filter((k) => shown(k) !== saved(k));
+  useEffect(() => setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k, v]) => v !== saved(k)))), [source]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!source.live || !pending.length) return;
+    const v = JSON.stringify(values());
+    if (v === sent.current) return;
+    sent.current = v;
+    rebuild(values());
+  });
   if (!names.length) return <Note>The script declares no params.</Note>;
-  const shown = (k) => edits[k] ?? String(source.params[k]);
-  const dirty = names.some((k) => shown(k) !== String(source.params[k]));
-  const off = names.filter((k) => String(source.params[k]) !== String(source.defaults[k]));
-  const go = (next) => rebuild(next);
+  const set = (k, v) => {
+    setEdits((e) => ({ ...e, [k]: v }));
+    preview?.(values({ [k]: v }));
+  };
+  const commitDraft = (k) => {
+    if (drafts[k] == null) return;
+    set(k, drafts[k]);
+    setDrafts(({ [k]: _, ...rest }) => rest);
+  };
+  const isChanged = (k) => shown(k) !== String(source.defaults[k]);
+  const reset = (list) => {
+    const back = Object.fromEntries(list.map((f) => [f.key, String(source.defaults[f.key])]));
+    setEdits((e) => ({ ...e, ...back }));
+    preview?.(values(back));
+  };
+  const display = (f) => {
+    const v = shown(f.key), options = source.choices?.[f.key];
+    if (options?.includes("on") && options.length === 2) return v === "on" ? f.label.toLowerCase() : null;
+    return f.kind === "cells" ? `${v.split("/").reduce((n, r) => n + r.split(",").length, 0)} cells` : f.kind === "dims" ? v.replace(/x/g, " × ") + (f.unit || "") : v || null;
+  };
+  const isSwitch = (k) => { const o = source.choices?.[k]; return o?.length === 2 && o.includes("on") && o.includes("off"); };
+  // Choices and text first, switches gathered under them as one stack of checkboxes.
+  const all = names.map((k) => ({ key: k, label: pretty(k), ...source.fields?.[k] }))
+    .sort((a, b) => isSwitch(a.key) - isSwitch(b.key));
+  // Advanced fields stay out of the way until asked for from the right-click menu.
+  const fields = all.filter((f) => advanced || !f.advanced);
+  const hiddenGroups = [...new Set(all.filter((f) => f.advanced).map((f) => f.group || "options"))];
+  const menu = (list, name) => onMenu(() => [
+    name && { label: `Reset ${name}`, run: () => reset(list), disabled: !list.some((f) => isChanged(f.key)) },
+    { label: "Reset all", run: () => reset(all), disabled: !all.some((f) => isChanged(f.key)) },
+    hiddenGroups.length > 0 && "-",
+    hiddenGroups.length > 0 && { label: `Show ${hiddenGroups.join(", ")}`, checked: advanced, run: () => setAdvanced(!advanced) },
+  ]);
   return (
-    <form onSubmit={(e) => { e.preventDefault(); go(Object.fromEntries(names.map((k) => [k, shown(k)]))); }}>
-      {names.map((k) => (
-        <label key={k} className={`param ${String(source.params[k]) !== String(source.defaults[k]) ? "changed" : ""}`} title={`script default ${source.defaults[k]}`}>
-          <span className="mono">{k}</span>
-          <input value={shown(k)} onChange={(e) => setEdits({ ...edits, [k]: e.target.value })} />
-        </label>
-      ))}
-      <div className="send">
-        <button type="submit" disabled={building || !dirty}>{building ? "Rebuilding..." : "Rebuild"}</button>
-        {off.length > 0 && <button type="button" className="ghost" onClick={() => go(source.defaults)}>Defaults</button>}
-      </div>
+    <form className="editor" onSubmit={(e) => { e.preventDefault(); rebuild(values()); }}>
+      <FieldGroups fields={fields} menu={menu}
+        summary={(list) => list.map(display).filter(Boolean).join(" · ")}
+        tools={(list) => list.some((f) => isChanged(f.key)) && <button type="button" className="link" onClick={() => reset(list)}>Reset</button>}
+        render={(f) => {
+          const k = f.key, options = source.choices?.[k];
+          if (isSwitch(k)) {
+            return (
+              <Field key={k} hint={f.hint} changed={isChanged(k)} onReset={() => set(k, String(source.defaults[k]))}>
+                <Check label={f.label} on={shown(k) === "on"} onChange={(on) => set(k, on ? "on" : "off")} />
+              </Field>
+            );
+          }
+          return (
+            <Field key={k} label={f.label} hint={f.hint} full={f.kind === "cells"}
+              changed={isChanged(k)} onReset={() => set(k, String(source.defaults[k]))}>
+              {f.kind === "dims"
+                ? <Track value={shown(k).split("x").map(Number)[f.track]} min={f.min} max={f.max} unit={f.unit} stops={f.stops} mm={f.mm}
+                    onChange={(v) => set(k, shown(k).split("x").map((x, i) => (i === f.track ? v : x)).join("x"))} />
+                : f.kind === "cells"
+                ? <CellsEditor value={shown(k)} ends={f.ends} extent={f.extent} gap={f.gap} onChange={(v) => set(k, v)}
+                    grid={f.grid && { ...f.grid, value: shown(f.grid.field), set: (v) => set(f.grid.field, v) }} />
+                : options
+                  ? <Choice options={options} value={shown(k)} onChange={(v) => set(k, v)} />
+                  : <input value={drafts[k] ?? shown(k)} placeholder={f.placeholder} spellCheck={false}
+                      className={drafts[k] != null && drafts[k] !== shown(k) ? "pending" : ""}
+                      onChange={(e) => setDrafts((d) => ({ ...d, [k]: e.target.value }))}
+                      onBlur={() => commitDraft(k)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }} />}
+            </Field>
+          );
+        }} />
+      {!source.live && <div className="editor-foot"><button type="submit" disabled={building || !pending.length}>Rebuild</button></div>}
     </form>
   );
 }
 
-export function CadPanel({ info, picked, setPicked, rebuild, building, error, edges, setEdges, cut, setCut }) {
+export function CadPanel({ info, picked, setPicked, rebuild, preview, building, error }) {
   const { meta } = useViewer();
   const cad = info?.cad, source = info?.source;
   const features = useMemo(() => {
@@ -111,16 +187,21 @@ export function CadPanel({ info, picked, setPicked, rebuild, building, error, ed
   }, [cad]);
   const face = picked.length ? cad?.faces[picked[0]] : null;
   return (
-    <Panel id="cad" title="Part" extra={source && <span className="muted" title={source.script}>{source.script.split("/").pop()}</span>}>
+    <Panel title="Part" extra={source && (
+      <span className={`status ${error && !building ? "failed" : ""}`} title={error && !building ? error : source.script}>
+        {building ? <i className="spin" /> : <i className={error ? "bad" : "ok"} />}
+        {building ? "Building" : error ? "Build failed" : source.script.split("/").pop()}
+      </span>)}>
       {cad && (
         <Stats items={[
-          ["volume", `${fmt(cad.volume_mm3 / 1000)} cm³`],
-          ["faces", cad.faces.length],
-          ["mesh", cad.valid && !cad.bad_edges ? "watertight" : `${cad.bad_edges} bad edges`],
+          ["Volume", `${fmt(cad.volume_mm3 / 1000)} cm³`],
+          ["Faces", cad.faces.length],
+          ["Mesh", cad.valid && !cad.bad_edges ? "watertight" : `${cad.bad_edges} bad edges`],
         ]} />
       )}
+      {source && <Params source={source} rebuild={rebuild} preview={preview} building={building} />}
       {cad && (
-        <Section title="Selected" summary={face?.label || "nothing"}>
+        <Section title="Selection" summary={face ? face.label : "click a face"}>
           {face ? (
             <div className="facts">
               <b>{face.feature ? `${face.feature}: ` : ""}{picked.length > 1 ? `${picked.length} faces` : face.label}</b>
@@ -132,30 +213,16 @@ export function CadPanel({ info, picked, setPicked, rebuild, building, error, ed
               {face.params && <span>shaped by {face.params.join(", ")}</span>}
             </div>
           ) : <Note>Click a face to measure it.</Note>}
+          {features.length > 0 && (
+            <Rows>
+              {features.map(([name, faces]) => (
+                <Row key={name} name={name} counts={[[faces.length]]} hot={picked.length > 0 && face?.feature === name}
+                  onClick={() => setPicked(faces.map((f) => f.id))} title="select this feature" />
+              ))}
+            </Rows>
+          )}
         </Section>
       )}
-      {features.length > 0 && (
-        <Section title="Features" summary={`${features.length}`}>
-          <Rows>
-            {features.map(([name, faces]) => (
-              <Row key={name} name={name} counts={[[faces.length]]} hot={picked.length > 0 && face?.feature === name}
-                onClick={() => setPicked(faces.map((f) => f.id))} />
-            ))}
-          </Rows>
-        </Section>
-      )}
-      {source && (
-        <Section title="Parameters" summary={Object.entries(source.params).map(([k, v]) => `${k} ${v}`).join(", ")}>
-          <Params source={source} rebuild={rebuild} building={building} />
-          {error && <Note>{error}</Note>}
-        </Section>
-      )}
-      <Section title="Look inside" summary={cut ? `cut ${cut.axis}` : "whole"}
-        tools={<Seg title="cut the model open along an axis" value={cut?.axis || ""} onChange={(a) => setCut(a ? { axis: a, at: cut?.at ?? 0.5 } : null)}
-          options={[["", "off"], ["x", "x"], ["y", "y"], ["z", "z"]]} />}>
-        {cut && <input type="range" className="cut" min="0" max="1" step="0.005" value={cut.at} onChange={(e) => setCut({ ...cut, at: Number(e.target.value) })} />}
-        <label className="muted"><input type="checkbox" checked={edges} onChange={(e) => setEdges(e.target.checked)} /> hard edges (e)</label>
-      </Section>
       {cad && <Note>{cad.files.join(", ")} ({meta.unit})</Note>}
     </Panel>
   );

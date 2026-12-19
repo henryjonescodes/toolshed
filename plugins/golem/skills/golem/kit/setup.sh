@@ -5,6 +5,7 @@
 #   bin/golem     the one command
 #   config.md     machine values: models folder, Blender and Bambu Studio paths
 #   viewer/       the review viewer (Vite + React Three Fiber), node_modules installed in place
+#   vendor/gridfinity_extended_openscad/   Gridfinity Extended at GFE_COMMIT, run through OpenSCAD
 #
 #   sh setup.sh            build or repair everything (downloads packages when the pins changed)
 #   sh setup.sh --check    report only, change nothing
@@ -21,6 +22,9 @@ VENV="$HOME_DIR/venv"
 LIB="$HOME_DIR/lib"
 PINS="$KIT/requirements.txt"
 CONFIG="$HOME_DIR/config.md"
+GFE_REPO="https://github.com/ostat/gridfinity_extended_openscad.git"
+GFE_COMMIT="94d5a3e2d39e0b90894c042a255fc487cfcc9197"
+GFE="$HOME_DIR/vendor/gridfinity_extended_openscad"
 
 version_of() { sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1" 2>/dev/null; }
 
@@ -142,6 +146,11 @@ if command -v npm >/dev/null 2>&1; then
 else
   echo "viewer: npm not found, so the review viewer is not installed"
 fi
+if [ "$(git -C "$GFE" rev-parse HEAD 2>/dev/null)" != "$GFE_COMMIT" ]; then
+  [ -d "$GFE/.git" ] || git clone -q --filter=blob:none "$GFE_REPO" "$GFE"
+  git -C "$GFE" fetch -q --depth 1 origin "$GFE_COMMIT" && git -C "$GFE" checkout -q "$GFE_COMMIT" &&
+    echo "gridfinity extended: $GFE_COMMIT"
+fi
 SITE="$("$VENV/bin/python" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")"
 echo "$LIB" > "$SITE/golem.pth"
 
@@ -156,3 +165,6 @@ fi
 "$VENV/bin/python" -c "import build123d, cadquery, cqgridfinity, trimesh, manifold3d, golem.scene, golem; print('imports ok: build123d', build123d.__version__, 'cadquery', cadquery.__version__, 'trimesh', trimesh.__version__, 'golem', golem.__version__)"
 [ -x "$BLENDER" ] && echo "blender: $BLENDER" || echo "blender: not found (set BLENDER)"
 [ -x "$STUDIO" ] && echo "bambu studio: $STUDIO" || echo "bambu studio: not found (set BAMBU_STUDIO)"
+OPENSCAD="${OPENSCAD:-/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD}"
+[ -x "$OPENSCAD" ] && echo "openscad: $OPENSCAD" ||
+  echo "openscad: not found; gridfinity bins need it: brew install --cask openscad@snapshot"

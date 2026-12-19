@@ -1,9 +1,13 @@
 // Serves models from GOLEM_MODELS and keeps review comments beside each GLB.
 //   GET  /api/info?f=<rel>            <name>.scene.json: the script, its params and the CAD face table
-//   POST /api/rebuild?f=<rel>         {param: value}: rerun the model's script (golem.rebuild)
-//   GET  /api/list                    every .glb under the models folder
+//   GET  /api/variants?f=<rel>        prebuilt variants of the model that are still current: [{params, url}]
+//   GET  /variant/<path>              a prebuilt variant's GLB from golem's cache
+//   POST /api/rebuild?f=<rel>         {param: value}: rerun the model's script (golem.rebuild), or copy in a prebuilt variant
+//   GET  /api/list                    every .glb under the models folder, with its thumbnail when current
+//   POST /api/thumb?f=<rel>           PNG data URL -> <name>.thumb.png beside the model, for the model list
 //   GET  /api/stat?f=<rel>            mtimes of a model and its sidecars (lods, checks, swaps, overhangs), polled for live reload
-//   GET  /model/<rel>                 the file itself
+//   GET  /model/<rel>                 the file itself (?download=1 saves it)
+//   GET  /api/files?f=<glb>           the model's printable files, to download
 //   GET  /api/comments?f=<rel>        <name>.comments.json beside the model, or []
 //   POST /api/comments?f=<rel>        {upsert: note, shot: PNG data URL} or {delete: id}, merged into that file
 //   GET  /api/review?f=<rel>          {listening, sent, seen}: is an agent waiting, and has it taken the last send
@@ -18,6 +22,7 @@
 //   GET  /api/printer                 printer, nozzles and layer from golem's config.md
 //   POST /api/snap?f=<rel>            PNG data URL -> <dir>/_out/snaps/<name>-<time>.png
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vite";
@@ -32,6 +37,24 @@ function safe(rel) {
   return p;
 }
 
+// The files a person would print from: the model's own STL, STEP and 3MF, and files that start with
+// its name (a bin's label parts) in the folders its rebuild writes, never sidecars or overlays.
+const PRINTABLE = /\.(stl|step|stp|3mf)$/i;
+function printable(glb) {
+  const stem = path.basename(glb, ".glb");
+  const info = readJson(glb.replace(/\.glb$/, ".scene.json"), null);
+  const dirs = [...new Set([path.dirname(glb), ...(info?.source?.dirs || [])])].filter((d) => d.startsWith(ROOT) && fs.existsSync(d));
+  const out = [];
+  for (const d of dirs) {
+    for (const name of fs.readdirSync(d).sort()) {
+      if (!PRINTABLE.test(name) || !(name === stem || name.startsWith(stem + ".") || name.startsWith(stem + "_"))) continue;
+      const p = path.join(d, name);
+      out.push({ name, url: `/model/${path.relative(ROOT, p)}?download=1`, bytes: fs.statSync(p).size });
+    }
+  }
+  return out;
+}
+
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
@@ -39,7 +62,9 @@ function walk(dir, out = []) {
     if (e.isDirectory()) walk(p, out);
     else if (e.name.endsWith(".glb")) {
       const notes = readJson(commentsPath(p), []).filter((c) => c.status !== "resolved").length;
-      out.push({ f: path.relative(ROOT, p), mtime: fs.statSync(p).mtimeMs, open: notes });
+      const mtime = fs.statSync(p).mtimeMs, th = thumbPath(p);
+      const thumb = fs.existsSync(th) && fs.statSync(th).mtimeMs >= mtime ? path.relative(ROOT, th) : null;
+      out.push({ f: path.relative(ROOT, p), mtime, open: notes, thumb });
     }
   }
   return out;
@@ -62,12 +87,67 @@ const golem = (glb, ...jobs) => jobs.reduce((prev, args) => prev.then((r) => (r.
   execFile(path.join(HOME, "venv", "bin", "python"), ["-m", ...args], { cwd: path.dirname(glb), timeout: 600000, env: { ...process.env, PYTHONPATH: path.join(HOME, "lib") } },
     (err, stdout, stderr) => done({ ok: !err, log: String(err ? stderr || stdout : stdout).slice(-2000) }))))), Promise.resolve({}));
 
+// Rebuilds per model, newest wins: while one runs, only the latest request waits, and every
+// caller in between gets that latest result.
+const latest = new Map();
+function rebuildLatest(glb, args) {
+  return new Promise((done) => {
+    const slot = latest.get(glb) || { waiters: [] };
+    slot.args = args;
+    slot.waiters.push(done);
+    latest.set(glb, slot);
+    if (slot.running) return;
+    slot.running = true;
+    (async () => {
+      while (slot.args) {
+        const run = slot.args, waiters = slot.waiters;
+        slot.args = null;
+        slot.waiters = [];
+        const result = await golem(glb, ["golem", "rebuild", glb, ...run]);
+        waiters.forEach((w) => w(result));
+      }
+      latest.delete(glb);
+    })();
+  });
+}
+
 // One job per key at a time; a second request waits for the first.
 const running = new Map();
 const once = (key, job) => {
   if (!running.has(key)) running.set(key, job().finally(() => running.delete(key)));
   return running.get(key);
 };
+
+// Prebuilt variants of a model that still match its script and golem: [{params, url}]. The
+// viewer preloads them and swaps the mesh at once when a param lands on one.
+const VARIANTS = path.join(HOME, "cache", "variants");
+const golemVersion = () => (fs.readFileSync(path.join(HOME, "lib", "golem", "__init__.py"), "utf8").match(/__version__ = "(.*)"/) || [])[1];
+function variants(glb) {
+  const source = readJson(glb.replace(/\.glb$/, ".scene.json"), {})?.source;
+  const dir = path.join(VARIANTS, crypto.createHash("sha1").update(glb).digest("hex").slice(0, 12));
+  if (!source?.prebuild || !fs.existsSync(dir)) return [];
+  const stamp = fs.existsSync(source.script) ? fs.statSync(source.script).mtimeMs / 1000 : 0;
+  const version = golemVersion(), rebuild = JSON.stringify(source.rebuild);
+  return fs.readdirSync(dir).flatMap((slot) => {
+    const v = readJson(path.join(dir, slot, "variant.json"), null);
+    const file = path.join(dir, slot, "d0", path.basename(glb));
+    if (!v || !fs.existsSync(path.join(dir, slot, "done")) || !fs.existsSync(file)) return [];
+    if (v.version !== version || v.script !== source.script || Math.abs(v.stamp - stamp) > 0.01 || JSON.stringify(v.rebuild) !== rebuild) return [];
+    return [{ params: v.params, url: `/variant/${path.relative(VARIANTS, file)}?v=${slot}` }];
+  });
+}
+
+// Variants one choice away, built in the background one model at a time, so a toggle in the
+// editor lands at once (golem rebuild --prebuild; only for models whose source asks for it).
+let prebuilding = Promise.resolve();
+const queued = new Set();
+const prebuild = (glb) => {
+  if (queued.has(glb)) return;
+  queued.add(glb);
+  prebuilding = prebuilding.then(() => golem(glb, ["golem", "rebuild", glb, "--prebuild"])).catch(() => {}).then(() => queued.delete(glb));
+};
+
+const thumbPath = (glb) => glb.replace(/\.glb$/, ".thumb.png");
 
 const commentsPath = (glb) => glb.replace(/\.glb$/, ".comments.json");
 
@@ -148,7 +228,11 @@ function api() {
           if (url.pathname.startsWith("/model/")) {
             const p = safe(decodeURIComponent(url.pathname.slice(7)));
             res.setHeader("cache-control", "no-store");
-            return send(200, fs.readFileSync(p), "model/gltf-binary");
+            if (url.searchParams.get("download")) {
+              res.setHeader("content-disposition", `attachment; filename="${path.basename(p)}"`);
+              return send(200, fs.readFileSync(p), "application/octet-stream");
+            }
+            return send(200, fs.readFileSync(p), p.endsWith(".png") ? "image/png" : "model/gltf-binary");
           }
           if (url.pathname === "/api/comments") {
             const p = commentsPath(safe(url.searchParams.get("f")));
@@ -158,13 +242,26 @@ function api() {
             }
             return send(200, readJson(p, []));
           }
+          if (url.pathname === "/api/files") return send(200, printable(safe(url.searchParams.get("f"))));
+          if (url.pathname === "/api/variants") return send(200, variants(safe(url.searchParams.get("f"))));
+          if (url.pathname.startsWith("/variant/")) {
+            const file = path.resolve(VARIANTS, decodeURIComponent(url.pathname.slice("/variant/".length)));
+            if (!file.startsWith(VARIANTS + path.sep) || !fs.existsSync(file)) return send(404, { error: "no such variant" });
+            res.setHeader("Content-Type", "model/gltf-binary");
+            return fs.createReadStream(file).pipe(res);
+          }
           if (url.pathname === "/api/info") {
-            return send(200, readJson(safe(url.searchParams.get("f")).replace(/\.glb$/, ".scene.json"), null));
+            const g = safe(url.searchParams.get("f"));
+            const info = readJson(g.replace(/\.glb$/, ".scene.json"), null);
+            if (info?.source?.prebuild) prebuild(g);
+            return send(200, info);
           }
           if (url.pathname === "/api/rebuild" && req.method === "POST") {
             const g = safe(url.searchParams.get("f"));
             const args = Object.entries(JSON.parse(await body(req))).flatMap(([k, v]) => ["--param", `${k}=${v}`]);
-            return send(200, await once(g, () => golem(g, ["golem", "rebuild", g, ...args])));
+            const result = await rebuildLatest(g, args);
+            if (result.ok !== false) prebuild(g);
+            return send(200, result);
           }
           if (url.pathname === "/api/review") {
             const p = reviewPath(safe(url.searchParams.get("f")));
@@ -193,10 +290,16 @@ function api() {
             fs.writeFileSync(p, JSON.stringify(JSON.parse(await body(req)), null, 1) + "\n");
             return send(200, await once(p, () => golem(g, ["golem.lod", g, "--mix"])));
           }
+          if (url.pathname === "/api/thumb" && req.method === "POST") {
+            const png = (await body(req)).replace(/^data:image\/png;base64,/, "");
+            fs.writeFileSync(thumbPath(safe(url.searchParams.get("f"))), Buffer.from(png, "base64"));
+            return send(200, { ok: true });
+          }
           if (url.pathname === "/api/printer") return send(200, printerConfig());
           if (url.pathname === "/api/snap" && req.method === "POST") {
             const glb = safe(url.searchParams.get("f"));
-            const dir = path.join(path.dirname(glb), "_out", "snaps");
+            const here = path.dirname(glb);
+            const dir = path.join(here, ...(path.basename(here) === "_out" ? [] : ["_out"]), "snaps");
             fs.mkdirSync(dir, { recursive: true });
             const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
             const p = path.join(dir, `${path.basename(glb, ".glb")}-${url.searchParams.get("view") || "view"}-${stamp}.png`);

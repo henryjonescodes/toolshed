@@ -1,6 +1,6 @@
 {
   "name": "golem",
-  "version": "0.8.1",
+  "version": "0.8.7",
   "description": "3D toolkit for agents and people: model parts, gridfinity and scenes as code, review them in one viewer that sends your notes back to the agent, round-trip through Blender, and slice and inspect Bambu Studio projects. Installs one environment in ~/.golem.",
   "author": {
     "name": "golem"

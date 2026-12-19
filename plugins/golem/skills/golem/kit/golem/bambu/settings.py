@@ -22,6 +22,9 @@ def load(path):
 
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     if len(argv) >= 2 and argv[1] == "--show":
         entries = dict((i.filename, d) for i, d in load(argv[0]))
         s = json.loads(entries[KEY])

@@ -66,12 +66,19 @@ the new path afterwards, because Studio keeps saving to the old path.
 
    Several plates in one file often means variants (logo or blank, thin or normal).
    Several objects with the same name and size are usually copies, not halves.
-5. **New project, then import.** `cmd+n`, then `cmd+i`, `cmd+shift+g`, type the
-   folder path, Return.
-   - Into an empty project, a multi-file import opens the first 3MF as the project
-     and drops the rest. So import the first file alone, then import the others.
-   - The second import asks "Open as project" or "Import geometry only". Choose
-     **Import geometry only**. Studio asks once for the batch.
+5. **New project, then import.** `cmd+n`, check the Printer section shows the
+   connected printer and Process shows its stock preset with no `*`, then `cmd+i`,
+   `cmd+shift+g`, type the folder path, Return.
+   - **Import an STL first.** A 3MF imported into an empty project becomes the
+     project: its printer (often another model) and its process apply to every
+     object imported after it. With an STL already on the plate, each 3MF asks
+     "Open as project" or "Import geometry only". Choose **Import geometry only**;
+     Studio asks once for the batch. When every file is a 3MF, import one as a
+     project, cancel "Sync Printer Information", then `cmd+n` again: the new
+     project keeps that printer, so pick the connected one from the Printer dropdown
+     and start over with an STL first.
+   - Geometry only keeps meshes, parts and painted colors, and drops every print
+     setting the designer chose. Step 11 puts them back.
    - Cmd-click several STLs in the open dialog to import them together. Two or more
      ask whether to load them "as a single object with multiple parts": **Yes** for the
      pieces of one multicolor model, **No** for separate parts.
@@ -109,13 +116,40 @@ the new path afterwards, because Studio keeps saving to the old path.
     - **Breakaway interface.** PLA and PETG barely bond, so one as the interface
       under the other peels off cleanly. In the object's Support tab set
       **Support/raft interface** to the other material and leave the base on the
-      part's own filament. Studio offers its recommended settings for the pairing;
-      accept them. A light color stains a light part less. Expect the time to rise
-      sharply, since every interface layer is a material swap.
-11. **Save and slice.** `cmd+shift+s` into the batch folder. Click a plate, then
-    **Slice plate**. Read total length, grams and time from the Slicing Result
-    panel, per plate. `cmd+s` again after slicing.
-12. **Validate.** Read the warnings at the bottom right of the preview. A
+      part's own filament. Set **Style** to **Tree Hybrid**: the Default tree
+      style ignores the interface filament, so the slice prints no PETG and gives
+      no warning. Check the Slicing Result lists the interface filament. A light
+      color stains a light part less.
+    - **The cost is the top gap.** With the stock 0.2 mm top Z distance, one small
+      elephant's PETG interface on a shared AMS nozzle cost about 6 swaps and 31 min
+      on a 7 h plate. Studio's recommended set for the pairing (top Z distance 0)
+      cost about 34 swaps and over 2 h. Decline it unless the underside finish
+      needs the zero gap, and compare `golem slice` times before keeping either.
+    - **"Support critical regions only"** (Support tab) supports just the islands
+      Studio calls floating. For a print-in-place part whose designer used no
+      supports, it clears the floating warning without reaching into hinges; check
+      where the support lands before keeping it.
+11. **Designer settings.** `cmd+shift+s` into the batch folder, then carry each
+    download's own settings onto its objects:
+
+    ```bash
+    ~/.golem/bin/golem designer show <download.3mf> [...]
+    ~/.golem/bin/golem designer apply <plate.3mf> <out.3mf> <download.3mf> [...]
+    ```
+
+    `show` lists what each designer changed from the stock process (infill,
+    brim, supports, speeds). `apply` writes the part settings (infill, walls,
+    shells, supports, brim, seams) onto the plate objects of the same name, clones
+    included, so they stay on that model; speeds tuned for another printer need
+    `--all`, and layer height, prime tower and filaments are listed, never
+    applied. Objects renamed in Studio need `--map OBJECT=SOURCE`. Write to a new
+    file, copy it over the project only while Studio is not about to save, then
+    reopen it in Studio (answer **No** to saving the open copy). The orange marks in
+    the object list show which objects carry their own settings.
+12. **Slice.** Click a plate, then **Slice plate**. Read total length, grams and
+    time from the Slicing Result panel, per plate, and check them against
+    `golem slice`. `cmd+s` again after slicing.
+13. **Validate.** Read the warnings at the bottom right of the preview. A
     "floating cantilever" warning is worth checking against the designer's own
     file (`enable_support` in `Metadata/project_settings.config`): when the
     designer prints it the same way without supports, leave it. Then drag the
@@ -130,9 +164,10 @@ the new path afterwards, because Studio keeps saving to the old path.
 
 ## Multicolor plates
 
-1. **Base project.** Open the file whose settings matter most as the project (one
-   with painted colors or supports keeps them), click **Adapt Settings** in "Sync
-   Printer Information", then import the rest as geometry only.
+1. **Base project.** Start from a new project on the connected printer, as in step 5
+   of the procedure, never from a downloaded 3MF opened as the project: its process
+   would apply to every other model. Painted colors survive "Import geometry only";
+   designer settings come back through `golem designer apply`.
 2. **Colors per object.** Read what each file expects first:
 
    ```bash

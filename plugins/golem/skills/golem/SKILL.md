@@ -51,15 +51,16 @@ feedback comes from: they pin notes on the model and press **Send to agent**.
 
 Start it through the desktop app's preview with a launch entry that runs
 `npm --prefix ~/.golem/viewer run dev` with `GOLEM_MODELS` set to the models folder, port 3940.
-`http://localhost:3940/` lists every model, with its open notes.
+`http://localhost:3940/` lists every model as a card with a rendered thumbnail and its open notes. The page renders a missing or stale thumbnail once and the server keeps it as `<name>.thumb.png` beside the model, an image an agent can send as is.
 
 What the person can do there, so point them at it rather than describing the model in chat:
 
 - Click a face to measure it ("hole ⌀4 along Z") and pin a note on it, then **Send to agent**.
-- Change a parameter and press **Rebuild**.
-- Highlight a named feature, cut the model open along an axis, show hard edges.
-- The ruler (`r`) for overall size; the 3D printing panel for thin walls (`k`), supports and color
-  swaps (`s`).
+- Change a parameter in the Part tab: a live model rebuilds on the click, and a prebuilt variant
+  swaps in at once.
+- From the viewport toolbar: camera views, Outline, Edges, the Ruler (`r`) for overall size, and
+  Section to cut the model open along an axis. The theme switch is there too (dark by default).
+- The Print tab for thin walls (`k`), supports and color swaps (`s`).
 
 Notes live in `<name>.comments.json` beside the model. Work them through `golem review`, never by
 editing the file. From the browser tools, `golem.view("iso" | "front" | "top" | ...)`,

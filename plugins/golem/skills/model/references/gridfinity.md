@@ -1,8 +1,12 @@
-# Gridfinity bins with cq-gridfinity
+# Gridfinity in golem
 
-`cq-gridfinity` is a CadQuery library. It runs in golem's venv, where
-CadQuery and build123d share one kernel, so a bin can be finished with build123d features:
-`part.to_build123d(box.render())` turns the CadQuery result into a build123d solid in memory.
+Bins come from Gridfinity Extended through `golem.gridfinity.cup` (below): every standard feature
+is a switch, and the viewer can flip them. `cq-gridfinity`, a CadQuery library in golem's venv,
+makes the baseplates, the trays and any bin that needs build123d features cut into it, since
+CadQuery and build123d share one kernel: `part.to_build123d(box.render())` turns its result into a
+build123d solid in memory.
+
+## Facts about cq-gridfinity
 
 ## Facts about the library
 
@@ -19,8 +23,11 @@ CadQuery and build123d share one kernel, so a bin can be finished with build123d
 
 ## Lighter bins
 
-A lite base plus 0.8 mm walls uses roughly a third less filament than the standard bin at the
-same size. The trade: thinner walls flex more and a hollow base is less rigid under a sliding
+A light floor (Gridfinity Extended's efficient floor, `floor=light`) uses far less filament, and
+the saving grows with the footprint: a 3x5x7 box sliced 2 h 23 min and 93 g light against about
+3 h 12 min and 147 g standard (0.4 mm nozzle, 0.2 mm layers), scoop kept on both. With
+cq-gridfinity, `light_bin` gives a hollow base and 0.8 mm walls. The trade: a hollow base is less
+rigid under a sliding
 load. Which bins can be light is the person's call; ask, and record the answer with the
 project rather than here.
 
@@ -46,30 +53,48 @@ to nothing; a heavy face at 4.5 mm or more prints.
 
 ## golem.gridfinity
 
-The helpers in golem's kit, on top of cq-gridfinity. Each returns a CadQuery workplane.
+Bins come from Gridfinity Extended (github.com/ostat/gridfinity_extended_openscad), run through
+OpenSCAD by `golem.gfe` with the commit `setup.sh` pins. It is the most complete maintained
+generator: the standard base, the stacking lip, compartment walls, the finger scoop, an efficient
+floor, magnet holes and a label shelf with a socket for the common printed-label systems, each a
+switch. Results are cached by their parameters, so a repeat build takes no time. A 7u bin is
+52.74 mm tall, the same as the cq-gridfinity bins printed before it (52.8).
 
-- `compartment_bin(L, W, H, rows, rail, tag)`: rows run front to back, each a list of names or
-  `(name, weight)` pairs that size the compartments. `rail="center"` puts a 14 mm label rail
-  between two rows (45 degree sides, no supports), `rail="back"` a ledge on the back wall over one
-  row. Rails stop 2 mm under the 7u line: a stacked bin's feet reach down to that line, so a
-  rail any higher keeps the bin above from seating.
-- The rail carries a Cullenect v2 label socket, cut the way Gridfinity Extended cuts it: a
-  rounded pocket 11.3 mm tall and 1.5 mm deep, the bin's grid length minus 5.7 mm long, with a
-  0.2 mm rib along each long edge that snaps into the label's side groove. Any Cullenect label
-  fits, and the labels made here fit any Cullenect bin.
+- `cup(L, W, H, rows=None, tag="", **switches)`: a bin. `rows` as above, or None for one open
+  compartment. Rows that all split into the same equal columns are Gridfinity Extended's own walls;
+  rows that differ get walls from golem at its 1.2 mm thickness and height, kept out of the label
+  socket. Returns a `Bin` whose `shape` is a trimesh and whose `pocket` says where the label seats.
+- Switches (`golem.gfe.SWITCHES`): `label` cullenect, pred, gflabel or none; `scoop` on or off;
+  `lip` normal, reduced, minimum or none; `floor` standard or light; `magnets` off or on. Any other
+  name passes straight through as a Gridfinity Extended parameter (`wall_thickness=1.6`).
+- Labels stay Cullenect v2: its 0.2 mm ribs snap into grooves on the label, which a Pred socket
+  does not have (a Pred label only rests in its recess). The socket's position is read from the
+  rendered bin, so the label sits where Gridfinity Extended cut it.
+- `box(L, W, H, **switches)`: a plain open bin, no label, scoop on. `compartment_bin(L, W, H, rows,
+  rail, tag)` is `cup` with a label (`rail="back"`) or without (`rail=None`).
+- A light floor keeps its scoop. On a 3x5x7: about 3 h 12 min and 147 g standard, 2 h 23 min and
+  93 g light, at 0.2 mm on an X2D.
+- `emit_cup(bin, name, out, label_out)`: the bin and its label base and text through
+  `golem.part.emit`, with the switches recorded. The viewer shows them as dropdowns, and Rebuild
+  reruns `golem gridfinity cup` with the new values.
 - `label_strip(bin)`: one two-color label per bin, returned as build123d `(base, text)`. The
   body is gflabel's own Cullenect v2 geometry (11 mm tall, 1.2 mm thick, the grid length minus
   6 mm long), so the fit comes from the reference design rather than from here. The art is
   inlaid 0.4 mm in the face: the bin's `tag` knocked out of a dark tab, rules on the compartment
-  walls, and each cell's value large, with `#nut` and `#washer` drawn as icons. Print face up,
-  base in one filament and text in the other.
+  walls, and each cell's value large, with `#nut` and `#washer` drawn as icons. Two rows print as
+  two lines, the back row on top. Print face up, base in one filament and text in the other.
 - `preview(name, placed, out, plates)`: a GLB for the viewer with bins, seated labels and
-  baseplates, plus part roles in the scene extras. The viewer's 3D printing panel reads them into
+  baseplates, plus part roles in the scene extras. The viewer's outliner reads them into
   a Gridfinity section: show or hide baseplates, bins and labels, and lift stacked bins apart.
   Baseplates start hidden, since they are usually already in the drawer.
-- Pulled in from a drawer project: `light_bin`, `stack_tray`, `split_tray`, `handle_bin`,
-  `tailed_baseplate`, `back_lip`, `corner_bar`, `flush_height`.
-- Command line: `~/.golem/bin/golem gridfinity bin 2x2x7 --rows "16,#nut,#washer/6,8,12" --name m3`.
+- On cq-gridfinity, pulled in from a drawer project: `light_bin`, `stack_tray`, `split_tray`,
+  `handle_bin`, `tailed_baseplate`, `back_lip`, `corner_bar`, `flush_height`.
+- Command line: `~/.golem/bin/golem gridfinity cup 2x2x7 --name m3 --param rows="6,8,12/16,#nut,#washer" --param tag=M3`.
+  Rows run front to back split by `/`, cells by `,`. A cell's width weight goes after `:` and a
+  row's depth weight after `;`, so `rows="a,b:2;0.5/c"` is a shallow front row whose second cell
+  is twice as wide, behind it one full compartment. Rows of different depths get their walls from
+  golem, so Gridfinity Extended's scoop stays only at the front.
+  Rows are split by `/`, cells by `,`, and a weight follows `:` (`7x22:1.5`).
 
 gflabel (pinned in golem's requirements) also makes complete Cullenect, Pred and Modern labels
 from the command line, with nut, washer, bolt and magnet symbols, when its own text style is

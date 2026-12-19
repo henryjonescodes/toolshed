@@ -48,6 +48,9 @@ def scan(lines):
 
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     plate, top, by_feat = "1", 0, "--by-feature" in argv
     argv = [a for a in argv if a != "--by-feature"]
     if "--plate" in argv:

@@ -1,13 +1,13 @@
 // The sidebar panels. Each reads shared state from ViewerContext and draws with the ui blocks.
 import { useState } from "react";
-import { Caret, Eye, Level, Loading, Note, Panel, Pills, Radio, Row, Rows, Section, Seg, Stats, TONE, fmt, flip, swapTone, useViewer } from "./ui.jsx";
+import { Caret, Eye, Level, Loading, Note, Panel, Row, Rows, Section, Seg, StackBars, Stats, TONE, fmt, flip, swapTone, useMenu, useViewer } from "./ui.jsx";
 
 export function ColorsPanel() {
   const { slots, groups, palettes, palette, setPalette, colorOf, hidden, setHidden } = useViewer();
   const schemes = Object.keys(palettes);
   const count = (slot) => groups.reduce((k, [, parts]) => k + parts.filter((p) => p.slot === slot).length, 0);
   return (
-    <Panel id="materials" title="Colors" extra={schemes.length > 0
+    <Panel title="Colors" extra={schemes.length > 0
       ? <Seg title="color scheme (p)" value={palette} onChange={setPalette} options={[["", "materials"], ...schemes.map((k) => [k, k])]} />
       : <span className="muted">{slots.length}</span>}>
       <Rows>
@@ -41,35 +41,75 @@ function gfTag(gf, g) {
   return plate && <span className="tag">{`${plate[0].split("_").pop()} plate`}</span>;
 }
 
-export function OutlinerPanel({ file, lods, base, pickVersion, tris }) {
-  const { groups, hidden, hiddenGroups, setHiddenGroups, hover, colorOf, levels, mix, setMix, gridfinity } = useViewer();
+const ROLES = [["baseplate", "Baseplates"], ["bin", "Bins"], ["label", "Labels"]];
+
+// Roles a scene names in its extras (a gridfinity preview: baseplates, bins, labels), as filter
+// chips onto the outliner's visibility.
+function RoleFilters({ roles, explode, setExplode, stacked }) {
+  const { hiddenGroups, setHiddenGroups } = useViewer();
+  const partsOf = (role) => Object.entries(roles).filter(([, r]) => r === role).map(([p]) => p);
+  const shown = (role) => partsOf(role).some((p) => !hiddenGroups.has(p) && !hiddenGroups.has(p.split("/")[0]));
+  const toggle = (role) => {
+    const on = shown(role), next = new Set(hiddenGroups);
+    partsOf(role).forEach((p) => {
+      if (on) next.add(p);
+      else { next.delete(p); next.delete(p.split("/")[0]); }
+    });
+    setHiddenGroups(next);
+  };
+  return (
+    <div className="filters">
+      {ROLES.filter(([r]) => partsOf(r).length).map(([r, label]) => (
+        <button key={r} className={`filter ${shown(r) ? "on" : ""}`} onClick={() => toggle(r)}>{label}</button>
+      ))}
+      {stacked && <Seg title="lift stacked bins apart" value={explode} onChange={setExplode} options={[[false, "stacked"], [true, "exploded"]]} />}
+    </div>
+  );
+}
+
+export function OutlinerPanel({ file, lods, base, pickVersion, tris, explode, setExplode }) {
+  const { groups, hidden, hiddenGroups, setHiddenGroups, hover, colorOf, levels, mix, setMix, gridfinity, frame } = useViewer();
+  const onMenu = useMenu();
+  const only = (keep) => setHiddenGroups(new Set(groups.map(([g]) => g).filter((g) => g !== keep)));
+  const groupMenu = (g, parts) => onMenu(() => [
+    { label: groupOff(hiddenGroups, g, parts) ? "Show" : "Hide", run: () => toggleGroup(hiddenGroups, setHiddenGroups, g, parts), hint: "click eye" },
+    { label: "Show only this", run: () => only(g), disabled: groups.length < 2 },
+    { label: "Show all", run: () => setHiddenGroups(new Set()), disabled: hiddenGroups.size === 0 },
+    "-",
+    { label: "Frame in view", run: () => frame(parts[0].name) },
+  ], g);
   const level = (key) => mix[key] ?? mix[key.split("/")[0]] ?? base;
   const tag = (key) => levels.length > 1 && <Level value={level(key)} own={key in mix} levels={levels} onChange={(v) => setMix(key, v)} />;
   const [open, setOpen] = useState(new Set());
-  const total = groups.reduce((n, [, parts]) => n + parts.length, 0);
+  const versions = [{ label: "", tris }, ...lods.filter((l) => l.label !== "mix")];
+  const k = (n) => (n ? `${Math.round(n / 1000)}k` : "");
   return (
-    <Panel id="outliner" title="Outliner" extra={<span className="muted">{total}</span>}>
-      <Versions file={file} lods={lods} base={base} pick={pickVersion} tris={tris} mixed={Object.keys(mix).some((k) => k !== "*")} />
-      <Section title="Parts" info="Groups and their parts. The level tag picks a detail version for one group or part; alt-click returns it to the version above."
-        summary={`${groups.length} groups, ${Object.keys(mix).filter((k) => k !== "*").length || "no"} set apart`}
-        tools={<span className="muted">{groups.length} groups</span>}>
+    <Panel title="Outliner" className="outliner" extra={versions.length > 1 ? (
+      <select value={base} onChange={(e) => pickVersion(e.target.value)}
+        title={`The detail version for every part; a part's level tag overrides it. Cut another: golem lod ${file} --tol 0.05`}>
+        {versions.map((l) => <option key={l.label} value={l.label}>{l.label || "full"} · {k(l.tris)}</option>)}
+      </select>
+    ) : null}>
+      {gridfinity && <RoleFilters roles={gridfinity.roles} explode={explode} setExplode={setExplode} stacked={gridfinity.bins.some((x) => x.z_u > 0)} />}
       <Rows>
         {groups.map(([g, parts]) => {
           const off = groupOff(hiddenGroups, g, parts);
+          const single = parts.length === 1;
           return (
             <div key={g} className="group">
-              <Row lead={<><Eye on={!off} onClick={() => toggleGroup(hiddenGroups, setHiddenGroups, g, parts)} /><Caret open={open.has(g)} /></>}
-                name={g} tag={<>{gfTag(gridfinity, g)}{tag(g)}</>} counts={[[parts.length]]} dim={off} hot={hover?.split("/")[0] === g} onClick={() => flip(setOpen, open, g)} />
-              {open.has(g) && parts.map((p) => (
+              <Row lead={<><Caret open={open.has(g)} hidden={single} /><Eye on={!off} onClick={() => toggleGroup(hiddenGroups, setHiddenGroups, g, parts)} /></>}
+                swatch={single ? colorOf(parts[0].slot) : null}
+                name={single && groups.length === 1 && g === "part" ? file.replace(/\.glb$/, "") : g} tag={<>{gfTag(gridfinity, g)}{tag(g)}</>} counts={single ? [] : [[parts.length]]} dim={off}
+                hot={hover?.split("/")[0] === g} onClick={single ? undefined : () => flip(setOpen, open, g)} onContextMenu={groupMenu(g, parts)} />
+              {open.has(g) && !single && parts.map((p) => (
                 <Row key={p.name} depth={1} lead={<Eye on={!hiddenGroups.has(p.name)} onClick={() => flip(setHiddenGroups, hiddenGroups, p.name)} />}
-                  swatch={colorOf(p.slot)} name={p.name.slice(g.length + 1)} mono tag={tag(p.name)}
+                  swatch={colorOf(p.slot)} name={p.name.slice(g.length + 1)} tag={tag(p.name)}
                   dim={off || hiddenGroups.has(p.name) || hidden.has(p.slot)} hot={hover === p.name} />
               ))}
             </div>
           );
         })}
       </Rows>
-      </Section>
     </Panel>
   );
 }
@@ -87,60 +127,47 @@ function PartBars({ rows, bar, counts, title }) {
   );
 }
 
-// The detail version every part starts from; a part's own level tag below overrides it.
-function Versions({ file, lods, base, pick, tris, mixed }) {
-  const rows = [{ label: "", tris }, ...lods.filter((l) => l.label !== "mix")];
-  const full = Math.max(...rows.map((l) => l.tris || 0), 1);
-  const mix = lods.find((l) => l.label === "mix");
-  return (
-    <Section title="Versions" info={`The detail version for every part. A part's level tag overrides it, composing a mix. Cut another: golem lod ${file} --tol 0.05 --min-size 0.3`}
-      summary={mixed && mix ? `mix of ${base || "full"}, ${Math.round(mix.tris / 1000)}k` : `${base || "full"}, ${Math.round((rows.find((l) => l.label === base)?.tris || 0) / 1000)}k`}
-      tools={<span className="muted">{mixed && mix ? `mix ${Math.round(mix.tris / 1000)}k` : rows.length}</span>}>
-      <Rows>
-        {rows.map((l) => (
-          <Row key={l.label || "full"} lead={<Radio on={base === l.label} />} name={l.label || "full"}
-            bar={[[l.tris / full, TONE.value]]} counts={[[l.tris ? `${Math.round(l.tris / 1000)}k` : ""]]}
-            hot={base === l.label} onClick={() => pick(l.label)} title={mixed ? "use this version for every part (clears the per-part levels)" : undefined} />
-        ))}
-      </Rows>
-    </Section>
-  );
-}
+// Per-part bars only when there is more than one part to rank.
+const ranked = (parts, n) => (parts.length > 1 ? parts.slice(0, n) : []);
 
-function Printability({ checks, check, setNozzle, overlay, setOverlay }) {
-  const worst = Math.max(...check.parts.map((p) => p.red_mm2 + p.amber_mm2), 1);
+// Walls the nozzle can't print and faces that need support, as two bars on one scale.
+function PrintCheck({ checks, check, setNozzle, overlay, setOverlay, sup, supOn, setSupOn }) {
+  const walls = check ? check.red_mm2 + check.amber_mm2 : 0;
+  const lift = sup ? sup.overhang_mm2 + sup.ceiling_mm2 : 0;
+  const worst = (parts, f) => Math.max(...parts.map(f), 1);
   return (
-    <Section title="Printability" info="Faces thinner than the nozzle (red) or one line wide (amber), from golem.printcheck."
-      summary={`${fmt(check.red_mm2)} red · ${fmt(check.amber_mm2)} amber`}
-      tools={<>
-        <select value={check.nozzle} onChange={(e) => setNozzle(Number(e.target.value))} title="nozzle and layer height">
-          {checks.map((c) => <option key={c.nozzle} value={c.nozzle}>{c.nozzle} mm nozzle{c.layer ? ` · ${c.layer} layer` : ""}</option>)}
-        </select>
-        <Eye on={overlay} onClick={() => setOverlay(!overlay)} />
-      </>}>
-      <Pills items={[{ text: `${fmt(check.red_mm2)} mm² won't print`, tone: "red" }, { text: `${fmt(check.amber_mm2)} mm² one line`, tone: "amber" }]} />
-      <PartBars rows={check.parts.filter((p) => p.red_mm2 + p.amber_mm2 >= 1).slice(0, 14)}
-        bar={(p) => [[p.red_mm2 / worst, TONE.red], [p.amber_mm2 / worst, TONE.amber]]}
-        counts={(p) => [[p.red_mm2 >= 1 ? fmt(p.red_mm2) : "", "red"], [fmt(p.amber_mm2), "amber"]]} />
-    </Section>
-  );
-}
-
-function Supports({ sup, on, setOn }) {
-  const worst = Math.max(...sup.parts.map((p) => p.overhang_mm2 + p.ceiling_mm2), 1);
-  const none = sup.overhang_mm2 + sup.ceiling_mm2 < 1;
-  return (
-    <Section title="Supports" info={`Faces steeper than ${sup.angle}° from vertical with air below (overhang), and flat ceilings wider than a ${sup.bridge_mm} mm bridge, from golem.overhang.`}
-      summary={none ? "none needed" : `${fmt(sup.overhang_mm2)} overhang · ${fmt(sup.ceiling_mm2)} ceiling`}
-      tools={sup.file && <Eye on={on} onClick={() => setOn(!on)} />}>
-      <Pills items={[
-        { text: `${fmt(sup.overhang_mm2)} mm² overhang`, tone: "overhang" },
-        { text: `${fmt(sup.ceiling_mm2)} mm² wide ceiling`, tone: "ceiling" },
-        { text: `${fmt(sup.bridge_mm2)} mm² bridges` },
-      ]} />
-      {none ? <Note>Prints without supports.</Note> : (
-        <PartBars rows={sup.parts.filter((p) => p.overhang_mm2 + p.ceiling_mm2 >= 1).slice(0, 14)}
-          bar={(p) => [[p.overhang_mm2 / worst, TONE.overhang], [p.ceiling_mm2 / worst, TONE.ceiling]]}
+    <Section title="Print check"
+      info={`Walls: faces thinner than the nozzle (won't print) or one line wide, from golem.printcheck. Supports: faces steeper than ${sup?.angle ?? 45}° with air below (overhang), flat ceilings wider than a ${sup?.bridge_mm ?? 10} mm bridge, and the bridges that print without help, from golem.overhang.`}
+      summary={walls + lift < 0.1 ? "all clear" : [walls >= 0.1 && `${fmt(walls)} mm² walls`, lift >= 0.1 && `${fmt(lift)} mm² need support`].filter(Boolean).join(" · ")}>
+      {check && (
+        <div className="sheet">
+          <div className="field">
+            <span className="field-label">Nozzle</span>
+            <select value={check.nozzle} onChange={(e) => setNozzle(Number(e.target.value))} title="nozzle and layer height">
+              {checks.map((c) => <option key={c.nozzle} value={c.nozzle}>{c.nozzle} mm, {c.layer ? `${c.layer} mm layers` : "default layers"}</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+      <StackBars unit="mm²" total={check?.area_mm2 || sup?.area_mm2} of="surface" bars={[
+        check && { label: "Walls", tools: check.file && <Eye on={overlay} onClick={() => setOverlay(!overlay)} />, segments: [
+          { label: "Won't print", value: check.red_mm2, tone: "red" },
+          { label: "One line wide", value: check.amber_mm2, tone: "amber" },
+        ] },
+        sup && { label: "Supports", tools: sup.file && <Eye on={supOn} onClick={() => setSupOn(!supOn)} />, segments: [
+          { label: "Overhang", value: sup.overhang_mm2, tone: "overhang" },
+          { label: "Wide ceiling", value: sup.ceiling_mm2, tone: "ceiling" },
+          { label: "Bridges, print unaided", value: sup.bridge_mm2, tone: "value", note: true },
+        ] },
+      ].filter(Boolean)} />
+      {check && (
+        <PartBars rows={ranked(check.parts.filter((p) => p.red_mm2 + p.amber_mm2 >= 1), 14)}
+          bar={(p) => [[p.red_mm2 / worst(check.parts, (q) => q.red_mm2 + q.amber_mm2), TONE.red], [p.amber_mm2 / worst(check.parts, (q) => q.red_mm2 + q.amber_mm2), TONE.amber]]}
+          counts={(p) => [[p.red_mm2 >= 1 ? fmt(p.red_mm2) : "", "red"], [fmt(p.amber_mm2), "amber"]]} />
+      )}
+      {sup && lift >= 1 && (
+        <PartBars rows={ranked(sup.parts.filter((p) => p.overhang_mm2 + p.ceiling_mm2 >= 1), 14)}
+          bar={(p) => [[p.overhang_mm2 / worst(sup.parts, (q) => q.overhang_mm2 + q.ceiling_mm2), TONE.overhang], [p.ceiling_mm2 / worst(sup.parts, (q) => q.overhang_mm2 + q.ceiling_mm2), TONE.ceiling]]}
           counts={(p) => [[p.overhang_mm2 >= 1 ? fmt(p.overhang_mm2) : "", "overhang"], [p.ceiling_mm2 >= 1 ? fmt(p.ceiling_mm2) : "", "ceiling"]]} />
       )}
     </Section>
@@ -162,15 +189,16 @@ function Swaps({ swaps, one, setOne, bands, setBands, counts }) {
   const top = swaps.parts[0]?.layers || 1;
   return (
     <Section title="Color swaps" info="Filament changes by layer, from golem.swaps. Slots on the same spool count as one filament."
-      summary={one ? `${swaps.total_one} swaps` : `${swaps.total} swaps + ${swaps.total_switches} switches`}
+      summary={swaps.total_one + swaps.total === 0 ? "none" : one ? `${swaps.total_one} swaps` : `${swaps.total} swaps + ${swaps.total_switches} switches`}
       tools={<>
-        {swaps.extruders > 1 && <Seg value={one} onChange={setOne} options={[[true, "1 nozzle"], [false, `${swaps.extruders} nozzles`]]} />}
+        {swaps.extruders > 1 && swaps.total_one > 0 && <Seg value={one} onChange={setOne} options={[[true, "1 nozzle"], [false, `${swaps.extruders} nozzles`]]} />}
         <Eye on={bands} onClick={() => setBands(!bands)} />
       </>}>
-      <Pills items={[
-        { text: `${one ? swaps.total_one : swaps.total} swaps`, tone: "amber" },
-        !one && { text: `${swaps.total_switches} nozzle switches` },
-        { text: `${swaps.z_mm.length} layers` },
+      {swaps.total_one + swaps.total + swaps.total_switches === 0 ? <Note>One filament, no swaps.</Note> : <>
+      <Stats items={[
+        ["Swaps", one ? swaps.total_one : swaps.total],
+        !one && ["Nozzle switches", swaps.total_switches],
+        ["Layers", swaps.z_mm.length],
       ]} />
       <SwapStrip counts={counts} onHover={setAt} />
       <div className="axis">
@@ -179,56 +207,26 @@ function Swaps({ swaps, one, setOne, bands, setBands, counts }) {
       </div>
       <PartBars rows={swaps.parts.slice(0, 8)} bar={(p) => [[p.layers / top, TONE.amber]]} counts={(p) => [[p.layers]]}
         title={(p) => `the only ${p.filament} piece on ${p.layers} layers that also print another filament`} />
+      </>}
     </Section>
   );
 }
 
-const ROLES = [["baseplate", "Baseplates"], ["bin", "Bins"], ["label", "Labels"]];
-
-// Gridfinity scenes: show or hide parts by role, lift stacked bins apart, and list each bin's size.
-function Gridfinity({ gf, explode, setExplode }) {
-  const { hiddenGroups, setHiddenGroups } = useViewer();
-  const partsOf = (role) => Object.entries(gf.roles).filter(([, r]) => r === role).map(([p]) => p);
-  const shown = (role) => partsOf(role).some((p) => !hiddenGroups.has(p) && !hiddenGroups.has(p.split("/")[0]));
-  const toggle = (role) => {
-    const ps = partsOf(role), on = shown(role), next = new Set(hiddenGroups);
-    ps.forEach((p) => {
-      if (on) next.add(p);
-      else { next.delete(p); next.delete(p.split("/")[0]); }   // showing a role shows its parts' groups too
-    });
-    setHiddenGroups(next);
-  };
-  const stacked = gf.bins.some((b) => b.z_u > 0);
-  return (
-    <Section title="Gridfinity" info="Shortcuts onto the outliner's visibility: show or hide every part of a role. Sizes show as tags on the outliner's groups. A baseplate that is already printed starts hidden."
-      summary={`${gf.bins.length} bins${stacked ? ", stacked" : ""}`}
-      tools={stacked && <Seg title="lift stacked bins apart" value={explode} onChange={setExplode} options={[[false, "stacked"], [true, "exploded"]]} />}>
-      <Rows>
-        {ROLES.filter(([r]) => partsOf(r).length).map(([r, label]) => (
-          <Row key={r} lead={<Eye on={shown(r)} onClick={() => toggle(r)} />} name={label} counts={[[new Set(partsOf(r).map((p) => p.split("/")[0])).size]]} dim={!shown(r)} />
-        ))}
-      </Rows>
-    </Section>
-  );
-}
-
-export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, overlay, setOverlay, supports, supOverlay, setSupOverlay, swaps, oneNozzle, setOneNozzle, bands, setBands, swapCounts, explode, setExplode }) {
-  const { meta, size, gridfinity } = useViewer();
+export function PrintPanel({ printer, lod, checking, checks, check, setNozzle, overlay, setOverlay, supports, supOverlay, setSupOverlay, swaps, oneNozzle, setOneNozzle, bands, setBands, swapCounts }) {
+  const { meta, size } = useViewer();
   const k = meta.mmPerUnit;
   return (
-    <Panel id="print" title="3D printing" extra={printer.printer && <span className="muted">{printer.printer}</span>}>
+    <Panel title="Print" extra={printer.printer && <span className="muted">{printer.printer}</span>}>
       {k && size ? (
         <Stats items={[
-          ["scale", meta.unit === "m" ? `1:${Math.round(1000 / k)}` : meta.unit === "mm" && k === 1 ? "full size" : `${fmt(k)} mm/${meta.unit}`],
-          ["footprint", `${fmt(size[0] * k)} × ${fmt(size[1] * k)}`],
-          ["height", `${fmt(size[2] * k)} mm`],
+          ["Size", `${size.map((d) => fmt(d * k)).join(" × ")} mm`],
+          ["Scale", meta.unit === "m" ? `1:${Math.round(1000 / k)}` : meta.unit === "mm" && k === 1 ? "full size" : `${fmt(k)} mm/${meta.unit}`],
         ]} />
       ) : <Note>No physical scale. Pass mm_per_unit to finish() to size a print.</Note>}
-      {gridfinity && <Gridfinity gf={gridfinity} explode={explode} setExplode={setExplode} />}
       {checking === true && <Loading text={`Checking ${lod || "full"}…`} />}
       {typeof checking === "string" && <Note>{checking}</Note>}
-      {check && <Printability checks={checks} check={check} setNozzle={setNozzle} overlay={overlay} setOverlay={setOverlay} />}
-      {supports?.parts && <Supports sup={supports} on={supOverlay} setOn={setSupOverlay} />}
+      {(check || supports?.parts) && <PrintCheck checks={checks} check={check} setNozzle={setNozzle} overlay={overlay} setOverlay={setOverlay}
+        sup={supports?.parts ? supports : null} supOn={supOverlay} setSupOn={setSupOverlay} />}
       {swaps?.z_mm && <Swaps swaps={swaps} one={oneNozzle} setOne={setOneNozzle} bands={bands} setBands={setBands} counts={swapCounts} />}
     </Panel>
   );
@@ -251,14 +249,14 @@ export function ReviewPanel({ comments, change, send, review, active, flyTo }) {
   const say = (c, text) => change({ upsert: { ...c, status: "open", thread: [...(c.thread || []), { by: "person", text, at: new Date().toISOString() }] } });
   const unsent = review.sent > (review.seen || "");
   return (
-    <Panel id="review" title={`Review · ${comments.filter((c) => c.status !== "resolved").length} open`}
+    <Panel title={`Notes · ${comments.filter((c) => c.status !== "resolved").length} open`}
       extra={<label className="muted"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> resolved</label>}>
       <div className="send">
-        <button onClick={(e) => { e.stopPropagation(); send(); }}>Send to agent</button>
+        <button disabled={!comments.some((c) => c.status !== "resolved")} onClick={(e) => { e.stopPropagation(); send(); }}>Send to agent</button>
         <span className="muted">{unsent ? (review.listening ? "sending..." : "sent, waiting for an agent")
           : review.listening ? "agent is listening" : "no agent listening"}</span>
       </div>
-      {shown.length === 0 && <Note>Turn on pin notes (c) and click the model to pin a note to that spot.</Note>}
+      {shown.length === 0 && <Note>Press Note (c) in the viewport, then click the model to pin a note to that spot.</Note>}
       {shown.map((c) => (
         <div key={c.id} className={`comment ${active === c.id ? "active" : ""} ${c.status}`} onClick={() => flyTo(c)}>
           <div className="line">

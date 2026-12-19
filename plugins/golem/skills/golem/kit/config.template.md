@@ -8,6 +8,7 @@ Read by every golem skill. `setup.sh` writes it once and never overwrites it.
 - Projects: `<folder of print projects, each with its own tools and deliverables>`
 - Blender: `@BLENDER@`
 - Bambu Studio: `@STUDIO@`
+- OpenSCAD: `/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD` (2025 or later, for gridfinity bins)
 - Studio template project for exports: `<a .3mf saved for the printer, with its filaments>`
 - Folders never written by a rebuild or test: `<deliverable folders, such as prints, build, out>`
 - Viewer port: `3940`

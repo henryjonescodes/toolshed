@@ -12,7 +12,8 @@ far side of the same solid. Side and sloped faces are judged by the horizontal w
 sees there (the thickness over the normal's horizontal part), against the nozzle: under one
 width is red (the slicer drops or fuses it), under two amber (a single line, fragile). Faces
 that point up or down measure a height, judged against the layer: under half a layer is red
-(it rounds away), under two layers amber. Writes <stem>.check-n<nozzle>.glb, an overlay in
+(it rounds away), under two layers amber. A flat face under HAIRLINE thick is modelling noise
+(two surfaces missing each other by microns), which no slicer can see, so it is not flagged. Writes <stem>.check-n<nozzle>.glb, an overlay in
 model units, and lists it in <stem>.checks.json with the flagged area per part (each flagged face
 goes to the nearest part of its own slot).
 """
@@ -109,14 +110,18 @@ def _print_solids(glb, stem, order, by_slot, k):
     return solids
 
 
+HAIRLINE = 0.05   # mm
+
+
 def flag(m, nozzle, layer):
     """Per-face thickness and the red and amber masks for one print solid in mm."""
     t = thickness(m)
     nz = np.abs(m.face_normals[:, 2])
     flat = nz > 0.7
     w = t / np.sqrt(np.clip(1 - nz ** 2, 0.25, 1))   # layer width across a sloped wall
-    red = np.where(flat, t < layer / 2, w < nozzle)
-    amber = ~red & np.where(flat, t < 2 * layer - 0.01, w < 2 * nozzle - 0.01)
+    hair = flat & (t < HAIRLINE)
+    red = ~hair & np.where(flat, t < layer / 2, w < nozzle)
+    amber = ~hair & ~red & np.where(flat, t < 2 * layer - 0.01, w < 2 * nozzle - 0.01)
     return t, red, amber
 
 
@@ -176,8 +181,9 @@ def check(glb, nozzle, layer=None):
     layer = layer or layer_from_config()
     glb = Path(glb)
     stem = glb.name.split(".glb")[0]
-    overlay, parts, totals = trimesh.Scene(), {}, {"red": 0.0, "amber": 0.0, "seam": 0.0}
+    overlay, parts, totals = trimesh.Scene(), {}, {"red": 0.0, "amber": 0.0, "seam": 0.0, "area": 0.0}
     for slot, m, t, red, amber, all_names, k, seam in _flagged(glb, nozzle, layer):
+        totals["area"] += float(m.area)
         totals["seam"] += float(m.area_faces[seam].sum())
         for level, mask in (("red", red), ("amber", amber)):
             if not mask.any():
@@ -204,6 +210,7 @@ def check(glb, nozzle, layer=None):
     top = sorted(parts.items(), key=lambda kv: -(kv[1]["red"] * 10 + kv[1]["amber"]))
     reg.append({"nozzle": nozzle, "layer": layer, "file": out.name if overlay.geometry else None,
                 "red_mm2": round(totals["red"], 1), "amber_mm2": round(totals["amber"], 1), "seam_mm2": round(totals["seam"], 1),
+                "area_mm2": round(totals["area"], 1),
                 "parts": [{"part": p, "slot": v["slot"], "red_mm2": round(v["red"], 1), "amber_mm2": round(v["amber"], 1)} for p, v in top],
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S")})
     reg_path.write_text(json.dumps(sorted(reg, key=lambda r: r["nozzle"]), indent=1) + "\n")

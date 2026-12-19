@@ -25,7 +25,8 @@ def _mesh_scene(name, meshes):
 
 def show(path, out=None):
     path = Path(path).resolve()
-    folder = Path(out).resolve() if out else path.parent
+    # print/ holds only Studio projects, so a preview of one goes in the project's _out/
+    folder = Path(out).resolve() if out else path.parent.parent / "_out" if path.parent.name == "print" else path.parent
     folder.mkdir(parents=True, exist_ok=True)
     stem = path.name.rsplit(".", 1)[0]
     kind = path.suffix.lower()

@@ -162,7 +162,10 @@ def emit(shape, name, ps=None, out=None, step=True, filament=None, tolerance=0.0
     """Export STL, STEP, the viewer's GLB and the manifest, and print the numbers. Returns the manifest.
 
     features names regions of the part so a note can say which one was clicked:
-    {"lip": lip_solid} or {"lip": (lip_solid, ["lip_h"])} with the params that shape it."""
+    {"lip": lip_solid} or {"lip": (lip_solid, ["lip_h"])} with the params that shape it.
+    A trimesh (a part another generator made, such as Gridfinity Extended) exports as a mesh."""
+    if type(shape).__name__ == "Trimesh":
+        return _emit_mesh(shape, name, ps, out, filament, source, kind)
     import build123d as bd
     part, shape_kind = to_build123d(shape)
     folder = os.path.abspath(out) if out else out_dir()
@@ -186,6 +189,33 @@ def emit(shape, name, ps=None, out=None, step=True, filament=None, tolerance=0.0
         print(f"WARNING {name}: {s['bad_edges']} non-manifold edges. Usually two cutters with coincident "
               "or tangent faces; build the cutter as one 2D profile and extrude it. Blender's bevel "
               "can crash on such a mesh, and slicers may repair it differently.")
+    return m
+
+
+def _emit_mesh(mesh, name, ps, out, filament, source, kind):
+    from golem.review import viewer_url
+    from golem.scene import Scene
+    folder = os.path.abspath(out) if out else out_dir()
+    os.makedirs(folder, exist_ok=True)
+    stl = os.path.join(folder, name + ".stl")
+    mesh.export(stl)
+    script = os.path.abspath(sys.argv[0])
+    source = source or script_source(folder)
+    sc = Scene(name, {"part": "#c9ced3"}, unit="mm")
+    sc.add(f"part/{name}", mesh, "part")
+    sc.mm_per_unit = 1.0
+    sc.source = source
+    stem = os.path.join(folder, name)
+    sc.export_glb(stem + ".glb")
+    sc.write_info(stem + ".scene.json")
+    _, m = write_manifest(stl, name, kind or "mesh", source["script"] if source else script, ps or {},
+                          source["rebuild"] if source else ["{python}", script, "--out", "{out}", "{params}"],
+                          filament, {"python": sys.executable, "valid": bool(mesh.is_watertight)})
+    s = m["stats"]
+    print(f"{name}: watertight={mesh.is_watertight} volume={s['volume_mm3']} mm3 size={s['size_mm']} -> {stl}")
+    print(f"  review: {viewer_url(stem + '.glb') or stem + '.glb'}")
+    if s["bad_edges"]:
+        print(f"WARNING {name}: {s['bad_edges']} non-manifold edges")
     return m
 
 
